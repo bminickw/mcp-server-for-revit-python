@@ -71,6 +71,17 @@ They never conflict because they serve different roles, speak different protocol
 
 ---
 
+## **Spatial BIM Fabrication**
+
+This fork also hosts **Spatial BIM Fabrication**, an internal shop-production tracking app
+(push spools from Revit, approve packages, track cuts / assembly / weld / QC per material
+workflow, ship and receive). See [`fabrication/README.md`](fabrication/README.md).
+The Revit side lives in `revit_mcp/fabrication.py` and the MCP tools
+(`push_to_spatial_fab`, `extract_fabrication_data`, `list_fabrication_parameters`,
+`list_fabrication_sheets`) in `tools/fabrication_tools.py`.
+
+---
+
 ## **Supported Tools**
 
 

@@ -1,0 +1,75 @@
+@import url('https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@600;700;800;900&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
+@import "tailwindcss";
+
+/* Spatial BIM design tokens (from spatialbim.com styles.css): blueprint / vellum aesthetic */
+@theme {
+  --color-navy: #0B1420;
+  --color-navy-2: #10192A;
+  --color-navy-3: #14233A;
+  --color-navy-4: #1B2D47;
+  --color-vellum: #F2F5F9;
+  --color-vellum-dim: #A9B6C7;
+  --color-vellum-mute: #6C7A8F;
+  --color-brand: #1868B9;
+  --color-brand-2: #3D98E0;
+  --color-cyan: #6FE3D9;
+  --color-ok: #4ADE80;
+  --color-warn: #FBBF24;
+  --color-bad: #F87171;
+  --color-line: rgba(242, 245, 249, 0.10);
+  --color-line-strong: rgba(242, 245, 249, 0.22);
+  --font-display: 'Big Shoulders Display', sans-serif;
+  --font-sans: 'Inter', sans-serif;
+  --font-mono: 'IBM Plex Mono', monospace;
+}
+
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  background: var(--color-navy);
+  color: var(--color-vellum);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.blueprint-bg {
+  background-image:
+    linear-gradient(rgba(237, 231, 217, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(237, 231, 217, 0.045) 1px, transparent 1px);
+  background-size: 40px 40px;
+  background-position: -1px -1px;
+}
+
+h1, h2, h3 { font-family: var(--font-display); font-weight: 800; letter-spacing: .01em; text-transform: uppercase; }
+
+.sheet-label {
+  display: inline-flex; align-items: center; gap: .5rem;
+  border: 1px solid var(--color-line-strong);
+  padding: .3rem .7rem;
+  font-family: var(--font-mono); font-size: .68rem; letter-spacing: .16em; text-transform: uppercase;
+  color: var(--color-brand-2); background: rgba(24, 104, 185, 0.08);
+}
+.scan-target { width: 12px; height: 12px; border: 1.5px solid currentColor; border-radius: 50%; position: relative; flex-shrink: 0; }
+.scan-target::before, .scan-target::after { content: ""; position: absolute; background: currentColor; }
+.scan-target::before { top: 50%; left: -4px; right: -4px; height: 1.5px; transform: translateY(-50%); }
+.scan-target::after { left: 50%; top: -4px; bottom: -4px; width: 1.5px; transform: translateX(-50%); }
+
+.panel { background: var(--color-navy-2); border: 1px solid var(--color-line); }
+.panel-strong { background: var(--color-navy-3); border: 1px solid var(--color-line-strong); }
+
+.btn, .btn-primary, .btn-ghost, .btn-ok, .btn-warn, .btn-bad { @apply inline-flex items-center gap-2 px-3 py-1.5 text-sm font-semibold border transition-colors disabled:opacity-40 disabled:cursor-not-allowed; }
+.btn-primary { @apply bg-brand border-brand text-white hover:bg-brand-2 hover:border-brand-2; }
+.btn-ghost { @apply bg-transparent border-line-strong text-vellum hover:bg-navy-3; }
+.btn-ok { @apply bg-ok/15 border-ok/60 text-ok hover:bg-ok/25; }
+.btn-warn { @apply bg-warn/15 border-warn/60 text-warn hover:bg-warn/25; }
+.btn-bad { @apply bg-bad/15 border-bad/60 text-bad hover:bg-bad/25; }
+.btn-sm { @apply px-2 py-1 text-xs; }
+
+.input { @apply w-full bg-navy border border-line-strong px-3 py-2 text-sm text-vellum placeholder:text-vellum-mute focus:outline-none focus:border-brand-2; }
+.label { @apply block font-mono text-[0.65rem] tracking-[0.16em] uppercase text-vellum-mute mb-1; }
+
+table.data { @apply w-full text-sm; }
+table.data th { @apply text-left font-mono text-[0.65rem] tracking-[0.14em] uppercase text-vellum-mute py-2 px-3 border-b border-line-strong whitespace-nowrap; }
+table.data td { @apply py-2 px-3 border-b border-line align-middle; }
+table.data tr:hover td { background: rgba(242, 245, 249, 0.025); }
+.mono { font-family: var(--font-mono); }

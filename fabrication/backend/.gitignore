@@ -1,0 +1,5 @@
+*.db
+*.db-journal
+.env
+__pycache__/
+*.egg-info/
