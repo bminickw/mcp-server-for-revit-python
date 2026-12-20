@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useAuth } from '../lib/auth'
+import { isPreview } from '../api/preview'
 
 export default function Login() {
   const { login } = useAuth()
@@ -18,7 +19,7 @@ export default function Login() {
     <div className="min-h-full blueprint-bg grid place-items-center p-6">
       <div className="w-full max-w-md">
         <div className="flex items-center gap-4 mb-8">
-          <img src="/logo-icon.png" alt="Spatial BIM" className="w-16 h-auto" />
+          <img src="./logo-icon.png" alt="Spatial BIM" className="w-16 h-auto" />
           <div className="leading-none">
             <div className="font-display font-black text-4xl tracking-wide">SPATIAL BIM</div>
             <div className="mono text-xs tracking-[0.3em] text-brand-2 uppercase mt-1">Fabrication</div>
@@ -36,6 +37,7 @@ export default function Login() {
           </div>
           {error && <div className="text-bad text-sm">{error}</div>}
           <button className="btn-primary w-full justify-center" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+          {isPreview && <p className="text-xs text-warn">Preview: sign in as admin@spatialbim.com (any password). Other demo users: brandon@, shop@, qc@, field@, viewer@spatialbim.com.</p>}
           <p className="text-xs text-vellum-mute">Design. Model. Build Smarter. — Shop production tracking from the Revit model to the field.</p>
         </form>
       </div>

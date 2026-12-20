@@ -25,7 +25,7 @@ export function Panel({ title: t, actions, children, className = '' }: { title?:
           {actions}
         </header>
       )}
-      <div className="p-4">{children}</div>
+      <div className="p-4 overflow-x-auto">{children}</div>
     </section>
   )
 }
@@ -97,7 +97,7 @@ export function Modal({ title: t, onClose, children, wide }: { title: ReactNode;
           <h3 className="text-base tracking-widest">{t}</h3>
           <button className="text-vellum-mute hover:text-vellum" onClick={onClose}>✕</button>
         </header>
-        <div className="p-4">{children}</div>
+        <div className="p-4 overflow-x-auto">{children}</div>
       </div>
     </div>
   )

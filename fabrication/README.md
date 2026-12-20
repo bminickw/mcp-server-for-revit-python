@@ -92,6 +92,14 @@ What happens:
 `list_fabrication_parameters()` shows what parameters exist on the elements in the
 active view so you can tune the mapping in Settings.
 
+## Read-only preview build (phone / artifact)
+
+`npm run build:preview` in `fabrication/frontend` builds the web app against a JSON
+snapshot of the demo database (`src/api/preview-data.json`, regenerated with
+`python scripts/snapshot_preview_data.py src/api/preview-data.json` while the API runs)
+instead of a live server. Reads work, writes show a read-only notice. This is what the
+claude.ai artifact preview is built from; it is not a deployment.
+
 ## Running the tests
 
 ```bash
