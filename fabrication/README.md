@@ -23,6 +23,12 @@ Docs: [MSuite review](docs/msuite-review.md) · [Architecture & data model](docs
 
 ## Quick start (dev)
 
+**One click:** double-click `fabrication/start.bat` on Windows (or run `fabrication/start.sh`
+on macOS / Linux). It creates a Python environment, installs packages, starts the API and
+the web app, and opens http://localhost:5173. Needs Python 3.11+ and Node.js 20+ installed.
+
+Manual steps:
+
 ```bash
 # 1. API  (http://127.0.0.1:8000, docs at /docs)
 cd fabrication/backend
