@@ -254,7 +254,7 @@ class TestDocuments:
             calls.append(("GET", endpoint, kwargs))
             if endpoint == "/document_info/":
                 return {"status": "success", "document_title": "Tower (cloud)", "is_workshared": True,
-                        "is_cloud": True, "cloud": {"region": "EMEA", "project_guid": "P1", "model_guid": "M1"}}
+                        "is_cloud": True, "cloud": {"region": "EMEA", "project_guid": "11111111-0000-4000-8000-000000000001", "model_guid": "22222222-0000-4000-8000-000000000001"}}
             if endpoint == "/status/":
                 return {"status": "active", "health": "healthy", "revit_available": True}
             return {"status": "success"}
@@ -279,26 +279,26 @@ class TestDocuments:
         assert res.status_code == 200 and res.json()["is_cloud"] is True
         recent = client.get("/api/models/recent", headers=auth()).json()["models"]
         assert len(recent) == 1
-        assert recent[0]["kind"] == "cloud" and recent[0]["cloud"]["model_guid"] == "M1"
-        assert recent[0]["key"] == "cloud:p1:m1"
+        assert recent[0]["kind"] == "cloud" and recent[0]["cloud"]["model_guid"] == "22222222-0000-4000-8000-000000000001"
+        assert recent[0]["key"] == "cloud:11111111-0000-4000-8000-000000000001:22222222-0000-4000-8000-000000000001"
 
     def test_open_cloud_model_by_guids(self, doc_client, calls):
         client, store = doc_client
-        res = client.post("/api/document/open", json={"project_guid": " P2 ", "model_guid": "M2", "region": "US", "close_worksets": True}, headers=auth())
+        res = client.post("/api/document/open", json={"project_guid": " 11111111-0000-4000-8000-000000000002 ", "model_guid": "{22222222-0000-4000-8000-000000000002}", "region": "US", "close_worksets": True}, headers=auth())
         assert res.status_code == 200
         posted = [c for c in calls if c[1] == "/open_document/"][0]
         assert posted[2] == {"detach": False, "audit": False, "close_worksets": True,
-                             "cloud": {"region": "US", "project_guid": "P2", "model_guid": "M2"}}
+                             "cloud": {"region": "US", "project_guid": "11111111-0000-4000-8000-000000000002", "model_guid": "22222222-0000-4000-8000-000000000002"}}
         assert posted[3]["timeout"] == 600.0
         assert store.list()[0]["title"] == "Opened.rvt"
 
     def test_open_recent_by_key(self, doc_client, calls):
         client, store = doc_client
         client.get("/api/document", headers=auth())  # populates the store
-        res = client.post("/api/document/open", json={"key": "cloud:p1:m1"}, headers=auth())
+        res = client.post("/api/document/open", json={"key": "cloud:11111111-0000-4000-8000-000000000001:22222222-0000-4000-8000-000000000001"}, headers=auth())
         assert res.status_code == 200
         posted = [c for c in calls if c[1] == "/open_document/"][0][2]
-        assert posted["cloud"] == {"region": "EMEA", "project_guid": "P1", "model_guid": "M1"}
+        assert posted["cloud"] == {"region": "EMEA", "project_guid": "11111111-0000-4000-8000-000000000001", "model_guid": "22222222-0000-4000-8000-000000000001"}
 
     def test_open_unknown_key_is_404(self, doc_client):
         client, _ = doc_client
@@ -322,3 +322,11 @@ class TestDocuments:
         client, _ = doc_client
         assert client.post("/api/document/open", json={"detach": True}, headers=auth()).status_code == 400
         assert client.post("/api/document/open", json={"project_guid": "only"}, headers=auth()).status_code == 400
+
+
+class TestGuidValidation:
+    def test_malformed_cloud_guid_rejected(self, client, calls):
+        res = client.post("/api/document/open", json={"cloud": {"region": "US", "project_guid": "not-a-guid", "model_guid": "also-not"}}, headers=auth())
+        assert res.status_code == 400
+        assert "valid GUID" in res.json()["error"]
+        assert not [c for c in calls if c[0] == "POST" and c[1] == "/open_document/"]

@@ -9,6 +9,7 @@ and draws simple PNG floor plans in pure Python (no Pillow needed).
 import base64
 import copy
 import json
+import re
 import struct
 import threading
 import zlib
@@ -415,6 +416,8 @@ class DemoHandler(BaseHTTPRequestHandler):
             return self._send({"status": "success", "message": "Activated view '{}'".format(name), "view_name": name, "view_id": 7001})
         if path == "/open_document/":
             cloud = data.get("cloud") or {}
+            if cloud and not all(re.match(r"^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$", str(cloud.get(k) or "").strip("{}")) for k in ("project_guid", "model_guid")):
+                return self._send({"error": "project_guid/model_guid is not a valid GUID (expected 8-4-4-4-12 hex digits)"}, 400)
             if cloud.get("model_guid"):
                 STATE.title = "Cloud Model {}.rvt".format(cloud["model_guid"][:4].upper())
                 STATE.cloud = dict(cloud)
@@ -465,9 +468,15 @@ class DemoHandler(BaseHTTPRequestHandler):
                 with redirect_stdout(buf):
                     exec(compile(code, "<revit-remote-demo>", "exec"), {"__builtins__": {"print": print, "len": len, "str": str, "range": range, "sorted": sorted, "list": list, "dict": dict, "ValueError": ValueError, "Exception": Exception}, "doc": fake_doc, "__revit__": None})
             except Exception as exc:
-                return self._send({"error": "Code execution failed: {}".format(exc), "traceback": tb.format_exc(),
-                                   "output": buf.getvalue(), "code_executed": code,
-                                   "hints": ["This is the demo sandbox: only print() and plain Python run here."]}, 500)
+                # Only the frames inside the user's snippet, as the real route reports them.
+                frames = [f for f in tb.extract_tb(exc.__traceback__) if f.filename == "<revit-remote-demo>"]
+                trace = "Traceback (most recent call last):\n" + "".join(tb.format_list(frames)) + "".join(tb.format_exception_only(type(exc), exc))
+                payload = {"status": "error", "error": "Code execution failed: {}".format(exc), "error_type": type(exc).__name__,
+                           "traceback": trace, "code_attempted": code,
+                           "hints": ["This is the demo sandbox: only print() and plain Python run here."]}
+                if buf.getvalue():
+                    payload["partial_output"] = buf.getvalue()
+                return self._send(payload, 500)
             return self._send({"status": "success", "description": data.get("description", ""),
                                "output": buf.getvalue() or "(no output)\nDemo sandbox: only print() and plain Python run here; in Revit the full API is available.",
                                "code_executed": code})

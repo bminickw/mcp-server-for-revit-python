@@ -225,3 +225,5 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .row .v.mono { font-size: 12px; word-break: break-all; }
 
 .muted.warn { color: #fbbf24; }
+
+.item .icon-btn.small { width: 34px; height: 34px; min-width: 34px; margin-left: 6px; font-size: 14px; color: var(--muted); }

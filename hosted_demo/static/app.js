@@ -7,6 +7,8 @@
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmt = (n) => (typeof n === "number" ? n.toLocaleString() : esc(n));
+  // Case- and accent-insensitive text for search ("Lével" matches "level").
+  const norm = (s) => String(s == null ? "" : s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
   const TOKEN_KEY = "revit_remote_token";
   const state = {
@@ -82,15 +84,18 @@
   $("#pair-save").addEventListener("click", async () => {
     const value = $("#pair-token").value.trim();
     if (!value) return;
+    // Only remember the token once the workstation has accepted it.
+    const previous = state.token;
     state.token = value;
-    localStorage.setItem(TOKEN_KEY, value);
     try {
       await api("/api/status");
+      localStorage.setItem(TOKEN_KEY, value);
       $("#pair").classList.add("hidden");
       toast("Paired", "ok");
       boot();
     } catch (e) {
-      if (e.status !== 401) $("#pair-error").textContent = e.message;
+      state.token = previous;
+      $("#pair-error").textContent = e.status === 401 ? "That token was not accepted." : e.message;
     }
   });
 
@@ -216,7 +221,12 @@
       && !(current && m.file_path && (m.file_path === current.file_path || m.file_path === current.central_path)));
     if (!rows.length) { list.innerHTML = state.recent.length ? "" : `<div class="muted small" style="padding:8px 2px">Models you open will be listed here for one-tap reopening.</div>`; return; }
     list.innerHTML = `<div class="card-title" style="margin:12px 0 4px">Recent</div>` + rows.map((m) =>
-      `<div class="item"><div class="ico">${m.kind === "cloud" ? "☁" : m.kind === "central" ? "⇅" : "▫"}</div><div class="body"><div class="t">${esc(m.title)}</div><div class="s">${m.kind === "cloud" ? esc(m.cloud.region) + " · " + esc(m.cloud.model_guid.slice(0, 8)) + "…" : esc(m.file_path)}</div></div><button class="act" data-open-key="${esc(m.key)}">Open</button></div>`).join("");
+      `<div class="item"><div class="ico">${m.kind === "cloud" ? "☁" : m.kind === "central" ? "⇅" : "▫"}</div><div class="body"><div class="t">${esc(m.title)}</div><div class="s">${m.kind === "cloud" ? esc(m.cloud.region) + " · " + esc(m.cloud.model_guid.slice(0, 8)) + "…" : esc(m.file_path)}</div></div><button class="act" data-open-key="${esc(m.key)}">Open</button><button class="icon-btn small" data-forget="${esc(m.key)}" aria-label="Remove from recent">✕</button></div>`).join("");
+    $$("[data-forget]", list).forEach((b) => b.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      try { const r = await api("/api/models/forget", { method: "POST", body: { key: b.dataset.forget } }); state.recent = r.models || state.recent.filter((x) => x.key !== b.dataset.forget); renderRecent(state.recent); }
+      catch (e) { toast(e.message, "bad"); }
+    }));
     $$("[data-open-key]", list).forEach((b) => b.addEventListener("click", () => {
       const m = state.recent.find((x) => x.key === b.dataset.openKey);
       confirmSheet(`Open “${m.title}”?`, m.kind === "cloud" ? "Revit will open this cloud model from Autodesk Construction Cloud / BIM 360 using the account signed in on the workstation. Large models can take a few minutes." : "Revit will open this file on the workstation.", "Open in Revit", () => openModel({ key: m.key }));
@@ -261,6 +271,10 @@
       if (mode === "cloud") {
         payload.cloud = { region: $("#op-region").value.trim() || "US", project_guid: $("#op-project").value.trim(), model_guid: $("#op-model").value.trim() };
         if (!payload.cloud.project_guid || !payload.cloud.model_guid) { toast("Project and model GUIDs are required", "bad"); return; }
+        payload.cloud.project_guid = payload.cloud.project_guid.replace(/[{}]/g, ""); payload.cloud.model_guid = payload.cloud.model_guid.replace(/[{}]/g, "");
+        const GUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+        if (!GUID.test(payload.cloud.project_guid)) { toast("Project GUID should look like 8-4-4-4-12 hex digits", "bad"); $("#op-project").focus(); return; }
+        if (!GUID.test(payload.cloud.model_guid)) { toast("Model GUID should look like 8-4-4-4-12 hex digits", "bad"); $("#op-model").focus(); return; }
       } else {
         payload.file_path = $("#op-path").value.trim();
         payload.new_local = $("#op-newlocal").checked;
@@ -304,7 +318,7 @@
   }
   function renderViews() {
     const groups = state.views || {};
-    const q = $("#views-search").value.trim().toLowerCase();
+    const q = norm($("#views-search").value.trim());
     const filters = Object.keys(groups).filter((k) => groups[k].length);
     $("#views-filters").innerHTML = [`<button class="chip ${state.viewFilter === "all" ? "active" : ""}" data-f="all">All</button>`]
       .concat(filters.map((k) => `<button class="chip ${state.viewFilter === k ? "active" : ""}" data-f="${k}">${VIEW_LABELS[k] || k} <span class="n">${groups[k].length}</span></button>`)).join("");
@@ -313,7 +327,7 @@
     let html = "";
     for (const key of filters) {
       if (state.viewFilter !== "all" && state.viewFilter !== key) continue;
-      const names = groups[key].filter((n) => !q || n.toLowerCase().includes(q));
+      const names = groups[key].filter((n) => !q || norm(n).includes(q));
       if (!names.length) continue;
       html += `<div class="group-head">${VIEW_LABELS[key] || key}</div>`;
       html += names.map((n) => {
@@ -330,11 +344,47 @@
   // ------------------------------------------------------------------ image viewer (pinch / pan)
   const viewer = { name: null, scale: 1, x: 0, y: 0, pointers: new Map(), start: null };
   const vImg = $("#viewer-img");
+  // ---- overlays & the back button ------------------------------------------
+  // Each open overlay pushes a history entry so the Android back button (or a
+  // swipe-back) closes it instead of leaving the app.
+  const overlayOpen = {
+    viewer: () => !$("#viewer").classList.contains("hidden"),
+    sheet: () => !$("#sheet").classList.contains("hidden"),
+  };
+  // A programmatic close hides at once and then unwinds its history entry; the
+  // popstate that follows is ignored. An open requested while that unwind is in
+  // flight is pushed afterwards, so quick close-then-open sequences stay in sync.
+  let unwinding = 0;
+  let pendingPush = null;
+  function pushOverlay(name) {
+    if (unwinding) { pendingPush = name; return; }
+    if (!(history.state && history.state.overlay === name)) history.pushState({ overlay: name }, "");
+  }
+  function popOverlay(name, hide) {
+    hide();
+    if (history.state && history.state.overlay === name) { unwinding++; history.back(); }
+  }
+  window.addEventListener("popstate", () => {
+    if (unwinding) {
+      unwinding--;
+      if (!unwinding && pendingPush) { const n = pendingPush; pendingPush = null; pushOverlay(n); }
+      return;
+    }
+    if (overlayOpen.viewer()) hideViewer();
+    if (overlayOpen.sheet()) hideSheet();
+  });
+  function showViewer() {
+    $("#viewer").classList.remove("hidden");
+    document.body.style.overflow = "hidden";
+    pushOverlay("viewer");
+  }
+  function hideViewer() { $("#viewer").classList.add("hidden"); document.body.style.overflow = ""; }
+  function closeViewer() { popOverlay("viewer", hideViewer); }
+
   function openViewer(name) {
     viewer.name = name;
     $("#viewer-title").textContent = name;
-    $("#viewer").classList.remove("hidden");
-    document.body.style.overflow = "hidden";
+    showViewer();
     loadViewerImage();
   }
   async function loadViewerImage() {
@@ -386,7 +436,7 @@
   const snapshot = () => ({ pts: Array.from(viewer.pointers.values()), x: viewer.x, y: viewer.y, scale: viewer.scale });
   const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
   const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-  $("#viewer-close").addEventListener("click", () => { $("#viewer").classList.add("hidden"); document.body.style.overflow = ""; });
+  $("#viewer-close").addEventListener("click", closeViewer);
   $("#viewer-reload").addEventListener("click", loadViewerImage);
   $("#viewer-activate").addEventListener("click", async () => {
     try { const r = await api("/api/views/activate", { method: "POST", body: { view_name: viewer.name } }); toast(r.message || "Activated", "ok"); const cv = await api("/api/views/current"); renderCurrentView(cv.view_info); state.elementsMeta = null; }
@@ -415,7 +465,7 @@
     } catch (e) { $("#elements-list").innerHTML = `<div class="muted pad">${esc(e.message)}</div>`; state.elementsMeta = { text: "", counts: {} }; }
   }
   function renderElements() {
-    const q = $("#elements-search").value.trim().toLowerCase();
+    const q = norm($("#elements-search").value.trim());
     const counts = Object.entries(state.elementsMeta.counts).sort((a, b) => b[1] - a[1]);
     $("#elements-meta").textContent = state.elementsMeta.text;
     $("#elements-filters").innerHTML = [`<button class="chip ${state.elementFilter === "all" ? "active" : ""}" data-c="all">All</button>`]
@@ -423,7 +473,7 @@
     $$("[data-c]", $("#elements-filters")).forEach((b) => b.addEventListener("click", () => { state.elementFilter = b.dataset.c; renderElements(); }));
 
     const rows = state.elements.filter((e) => (state.elementFilter === "all" || e.category === state.elementFilter) &&
-      (!q || [e.name, e.category, e.level, e.type_name, String(e.element_id)].some((f) => f && String(f).toLowerCase().includes(q)))).slice(0, 400);
+      (!q || [e.name, e.category, e.level, e.type_name, String(e.element_id)].some((f) => f && norm(f).includes(q)))).slice(0, 400);
     $("#elements-list").innerHTML = rows.length ? rows.map((e) =>
       `<button class="item" data-id="${e.element_id}"><div class="ico">${CAT_ICONS[e.category] || "▫"}</div><div class="body"><div class="t">${esc(e.name || e.type_name || "Element")}</div><div class="s">${esc(e.category || "")}${e.level ? " · " + esc(e.level) : ""}</div></div><div class="right">#${e.element_id}</div></button>`).join("")
       : `<div class="muted pad">${state.elementSource === "selection" ? "Nothing is selected in Revit." : "No elements match."}</div>`;
@@ -438,8 +488,10 @@
     $("#sheet-body").innerHTML = html;
     $("#sheet").classList.remove("hidden");
     $("#sheet-backdrop").classList.remove("hidden");
+    pushOverlay("sheet");
   }
-  function closeSheet() { $("#sheet").classList.add("hidden"); $("#sheet-backdrop").classList.add("hidden"); }
+  function hideSheet() { $("#sheet").classList.add("hidden"); $("#sheet-backdrop").classList.add("hidden"); }
+  function closeSheet() { popOverlay("sheet", hideSheet); }
   $("#sheet-backdrop").addEventListener("click", closeSheet);
   let sheetY = null;
   $("#sheet").addEventListener("touchstart", (e) => { sheetY = e.touches[0].clientY; }, { passive: true });
@@ -528,7 +580,14 @@
     $("#code-run").addEventListener("click", async () => {
       const out = $("#code-out"); out.classList.remove("hidden"); out.textContent = "Running…";
       try { const r = await api("/api/code", { method: "POST", body: { code: $("#code-input").value } }); out.textContent = r.output || JSON.stringify(r, null, 2); }
-      catch (e) { out.textContent = (e.payload && e.payload.revit && (e.payload.revit.traceback || e.payload.revit.error)) || e.message; }
+      catch (e) {
+        const r = (e.payload && e.payload.revit) || {};
+        const parts = [];
+        if (r.partial_output) parts.push(r.partial_output.trimEnd(), "");
+        parts.push(r.traceback || r.error || e.message);
+        if (r.hints && r.hints.length) parts.push("", "Hints:", ...r.hints.map((h) => "• " + h));
+        out.textContent = parts.join("\n");
+      }
     });
     $("#token-save").addEventListener("click", () => { state.token = $("#token-input").value.trim(); localStorage.setItem(TOKEN_KEY, state.token); closeSheet(); boot(); });
     $("#token-forget").addEventListener("click", () => { localStorage.removeItem(TOKEN_KEY); state.token = ""; closeSheet(); showPair(""); });
@@ -576,7 +635,7 @@
     const el = document.createElement("div");
     el.className = "chat-img";
     el.innerHTML = `<img src="data:${ev.media_type};base64,${ev.data}" alt="Revit view">`;
-    el.addEventListener("click", () => { $("#viewer-title").textContent = "From Claude"; $("#viewer").classList.remove("hidden"); document.body.style.overflow = "hidden"; $("#viewer-spinner").classList.add("hidden"); resetTransform(); vImg.src = el.querySelector("img").src; vImg.classList.remove("hidden"); viewer.name = null; });
+    el.addEventListener("click", () => { $("#viewer-title").textContent = "From Claude"; showViewer(); $("#viewer-spinner").classList.add("hidden"); resetTransform(); vImg.src = el.querySelector("img").src; vImg.classList.remove("hidden"); viewer.name = null; });
     chatLog.appendChild(el);
     scrollChat();
   }

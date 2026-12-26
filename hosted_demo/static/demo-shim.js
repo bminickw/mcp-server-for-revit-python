@@ -68,6 +68,7 @@
     let result;
     if (cloud) {
       if (!cloud.project_guid || !cloud.model_guid) return json({ error: "project_guid and model_guid are required for a cloud model" }, 400);
+      if (![cloud.project_guid, cloud.model_guid].every((g) => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(String(g).replace(/[{}]/g, "")))) return json({ error: "project_guid/model_guid is not a valid GUID (expected 8-4-4-4-12 hex digits)" }, 400);
       d.document = { status: "success", document_title: "Cloud Model " + cloud.model_guid.slice(0, 4).toUpperCase() + ".rvt", file_path: "", is_workshared: true, is_cloud: true, is_detached: false, is_family: false, cloud: cloud, central_path: null, username: "demo-user", revit_version: d.status.revit_version };
       result = { status: "success", document_title: d.document.document_title, is_workshared: true, is_cloud: true, cloud, message: "Cloud model opened (demo)." };
     } else if (payload.file_path) {

@@ -9,10 +9,24 @@ from Autodesk.Revit.UI import RevitCommandId, PostableCommand
 import json
 import logging
 import os
+import re
 import time
 import traceback
 
 logger = logging.getLogger(__name__)
+
+
+GUID_RE = re.compile(r"^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$")
+
+
+def _invalid_cloud_guid(cloud):
+    """Return an error message when a cloud GUID is malformed, else None."""
+    if not cloud:
+        return None
+    for label in ("project_guid", "model_guid"):
+        if not GUID_RE.match(cloud.get(label) or ""):
+            return "{} '{}' is not a valid GUID (expected 8-4-4-4-12 hex digits)".format(label, cloud.get(label))
+    return None
 
 
 def _cloud_spec(data):
@@ -228,6 +242,9 @@ def register_document_routes(api):
             close_worksets = data.get("close_worksets", False)
             new_local = data.get("new_local", False)
             cloud = _cloud_spec(data)
+            bad_guid = _invalid_cloud_guid(cloud)
+            if bad_guid:
+                return routes.make_response(data={"error": bad_guid}, status=400)
 
             if not file_path and not cloud:
                 return routes.make_response(

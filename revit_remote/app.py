@@ -38,6 +38,9 @@ async def _json_body(request: Request) -> Dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+GUID_RE = re.compile(r"^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$")
+
+
 def _int_list(values: Any) -> list:
     """Coerce element ids from a list, a single number, or a comma/space separated string."""
     if values is None:
@@ -235,6 +238,10 @@ def create_app(
             }
             if not payload["cloud"]["project_guid"] or not payload["cloud"]["model_guid"]:
                 return _error("project_guid and model_guid are required for a cloud model")
+            for label in ("project_guid", "model_guid"):
+                payload["cloud"][label] = payload["cloud"][label].strip("{}")
+                if not GUID_RE.match(payload["cloud"][label]):
+                    return _error("{} is not a valid GUID (expected 8-4-4-4-12 hex digits)".format(label))
         elif body.get("file_path"):
             payload["file_path"] = body["file_path"].strip()
         else:
