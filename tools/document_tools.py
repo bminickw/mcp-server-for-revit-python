@@ -18,10 +18,13 @@ def register_document_tools(mcp, revit_get, revit_post):
         model_guid: str = None,
         region: str = "US",
         close_worksets: bool = False,
+        new_local: bool = False,
     ) -> str:
         """Open a Revit document in the running Revit instance.
 
-        Opens a local/network/Revit Server file by path, or a BIM 360 /
+        A file-based central model is opened through a local copy in the user's
+        Documents folder (created if needed), never directly. Opens a
+        local/network/Revit Server file by path, or a BIM 360 /
         Autodesk Construction Cloud worksharing model by its project and model
         GUIDs (get them from get_document_info while the model is open, or from
         the ACC web URL). Revit must be signed in to an Autodesk account with
@@ -36,6 +39,8 @@ def register_document_tools(mcp, revit_get, revit_post):
             model_guid: Cloud model GUID.
             region: Cloud region: "US" (default), "EMEA", "AUS" or "APAC".
             close_worksets: Open with all worksets closed (faster first open).
+            new_local: For a file-based central model, rename any existing local
+                copy and create a fresh one instead of reusing it.
         """
         data = {
             "file_path": file_path or "",
@@ -50,6 +55,8 @@ def register_document_tools(mcp, revit_get, revit_post):
             }
         if close_worksets:
             data["close_worksets"] = True
+        if new_local:
+            data["new_local"] = True
         if not data["file_path"] and "cloud" not in data:
             return "Error: provide file_path, or project_guid and model_guid for a cloud model."
         response = await revit_post("/open_document/", data, ctx, timeout=300.0)

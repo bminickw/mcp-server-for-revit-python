@@ -8,6 +8,8 @@ from pyrevit import routes, revit, DB
 from Autodesk.Revit.UI import RevitCommandId, PostableCommand
 import json
 import logging
+import os
+import time
 import traceback
 
 logger = logging.getLogger(__name__)
@@ -104,6 +106,77 @@ def _document_identity(doc):
     return info
 
 
+def _default_local_dir():
+    """Where Revit itself puts new local files: the user's Documents folder."""
+    try:
+        from System import Environment
+        folder = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)
+        if folder:
+            return folder
+    except Exception:
+        pass
+    return os.path.expanduser("~")
+
+
+def _prepare_local_copy(file_path, app, new_local=False):
+    """For a workshared *central* file, create or reuse a local copy.
+
+    Opening a central file directly locks it for everyone on the project;
+    Revit's own Open dialog always works through a local. Returns None when
+    the file is not a central model (plain file, or already a local copy).
+    """
+    try:
+        info = DB.BasicFileInfo.Extract(file_path)
+    except Exception as e:
+        logger.warning("BasicFileInfo unavailable for {}: {}".format(file_path, e))
+        return None
+    if not info.IsWorkshared:
+        return None
+    is_central = True
+    try:
+        is_central = bool(info.IsCentral)
+    except Exception:
+        try:
+            central = info.CentralPath
+            is_central = bool(central) and (
+                os.path.normcase(os.path.abspath(central))
+                == os.path.normcase(os.path.abspath(file_path))
+            )
+        except Exception:
+            pass
+    if not is_central:
+        return None
+
+    username = app.Username or os.environ.get("USERNAME") or "user"
+    stem, ext = os.path.splitext(os.path.basename(file_path))
+    local_dir = _default_local_dir()
+    local_path = os.path.join(local_dir, "{}_{}{}".format(stem, username, ext))
+    central_mp = DB.ModelPathUtils.ConvertUserVisiblePathToModelPath(file_path)
+    local_mp = DB.ModelPathUtils.ConvertUserVisiblePathToModelPath(local_path)
+
+    renamed = None
+    if new_local and os.path.exists(local_path):
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        renamed = os.path.join(local_dir, "{}_{}.{}{}".format(stem, username, stamp, ext))
+        os.rename(local_path, renamed)
+        backup_folder = os.path.splitext(local_path)[0] + "_backup"
+        if os.path.isdir(backup_folder):
+            os.rename(backup_folder, os.path.splitext(renamed)[0] + "_backup")
+
+    created = False
+    if not os.path.exists(local_path):
+        logger.info("Creating new local {} from central {}".format(local_path, file_path))
+        DB.WorksharingUtils.CreateNewLocal(central_mp, local_mp)
+        created = True
+
+    return {
+        "local_path": local_path,
+        "local_model_path": local_mp,
+        "created": created,
+        "renamed_previous_local": renamed,
+    }
+
+
 def register_document_routes(api):
     """Register all document management routes with the API."""
 
@@ -153,6 +226,7 @@ def register_document_routes(api):
             detach = data.get("detach", False)
             audit = data.get("audit", False)
             close_worksets = data.get("close_worksets", False)
+            new_local = data.get("new_local", False)
             cloud = _cloud_spec(data)
 
             if not file_path and not cloud:
@@ -206,9 +280,16 @@ def register_document_routes(api):
             if audit:
                 open_options.Audit = True
 
+            local_info = None
+            if not cloud and not detach:
+                # Central file: work through a local copy, as Revit's Open dialog does.
+                local_info = _prepare_local_copy(file_path, app, new_local)
+                if local_info:
+                    model_path = local_info["local_model_path"]
+
             logger.info(
-                "Opening document: {} (detach={}, audit={})".format(
-                    file_path, detach, audit
+                "Opening document: {} (detach={}, audit={}, local={})".format(
+                    file_path, detach, audit, local_info and local_info["local_path"]
                 )
             )
 
@@ -235,11 +316,23 @@ def register_document_routes(api):
                     result["message"] = (
                         "Document opened detached from central model."
                     )
-                elif new_doc.IsWorkshared:
+                elif local_info and local_info["created"]:
+                    result["local_path"] = local_info["local_path"]
                     result["message"] = (
-                        "Workshared document opened. "
-                        "A local copy has been created."
+                        "Workshared document opened. New local copy created at {}.".format(
+                            local_info["local_path"]
+                        )
                     )
+                elif local_info:
+                    result["local_path"] = local_info["local_path"]
+                    result["message"] = (
+                        "Workshared document opened from your existing local copy {}. "
+                        "Reload latest or sync to pick up others' changes.".format(
+                            local_info["local_path"]
+                        )
+                    )
+                elif new_doc.IsWorkshared:
+                    result["message"] = "Workshared document opened."
                 else:
                     result["message"] = "Document opened successfully."
             else:

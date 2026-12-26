@@ -312,6 +312,12 @@ class TestDocuments:
         after = client.post("/api/models/forget", json={"key": models[0]["key"]}, headers=auth()).json()["models"]
         assert after == []
 
+    def test_open_central_passes_new_local(self, doc_client, calls):
+        client, _ = doc_client
+        client.post("/api/document/open", json={"file_path": "C:\\CLT101\\CLT101_Central.rvt", "new_local": True}, headers=auth())
+        posted = [c for c in calls if c[1] == "/open_document/"][0][2]
+        assert posted["new_local"] is True and posted["file_path"] == "C:\\CLT101\\CLT101_Central.rvt"
+
     def test_open_requires_target(self, doc_client):
         client, _ = doc_client
         assert client.post("/api/document/open", json={"detach": True}, headers=auth()).status_code == 400

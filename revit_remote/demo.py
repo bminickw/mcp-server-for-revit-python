@@ -207,6 +207,7 @@ class DemoState:
         self.cloud = {"region": "US", "project_guid": "b1f2c3d4-0000-4000-8000-00000000c10d",
                       "model_guid": "9e8d7c6b-0000-4000-8000-00000000de10"}
         self.file_path = ""
+        self.central_path = None
 
     def find(self, element_id):
         for e in self.elements:
@@ -302,8 +303,8 @@ class DemoHandler(BaseHTTPRequestHandler):
         if path == "/document_info/":
             return self._send({
                 "status": "success", "document_title": STATE.title, "file_path": STATE.file_path,
-                "is_workshared": bool(STATE.cloud), "is_cloud": bool(STATE.cloud), "is_detached": False,
-                "is_family": False, "cloud": STATE.cloud, "central_path": None,
+                "is_workshared": bool(STATE.cloud or STATE.central_path), "is_cloud": bool(STATE.cloud),
+                "is_detached": False, "is_family": False, "cloud": STATE.cloud, "central_path": STATE.central_path,
                 "username": "demo-user", "revit_version": "Autodesk Revit 2025 (demo)"})
         if path == "/list_levels/":
             return self._send({"status": "success", "levels": LEVELS, "total_levels": len(LEVELS)})
@@ -398,11 +399,27 @@ class DemoHandler(BaseHTTPRequestHandler):
                 return self._send({"status": "success", "document_title": STATE.title, "is_workshared": True,
                                    "is_cloud": True, "cloud": cloud, "message": "Cloud model opened (demo)."})
             if data.get("file_path"):
-                STATE.title = data["file_path"].replace("\\", "/").split("/")[-1]
+                path = data["file_path"]
+                name = path.replace("\\", "/").split("/")[-1]
+                # A file named *_Central.rvt behaves like a workshared central model:
+                # Revit opens a local copy and reports the central path.
+                workshared = "central" in name.lower()
+                detached = bool(data.get("detach"))
                 STATE.cloud = None
-                STATE.file_path = data["file_path"]
-                return self._send({"status": "success", "document_title": STATE.title, "file_path": data["file_path"],
-                                   "is_workshared": False, "is_cloud": False, "message": "Document opened (demo)."})
+                STATE.file_path = path
+                STATE.central_path = path if workshared and not detached else None
+                STATE.title = name[:-4] if name.lower().endswith(".rvt") else name
+                if workshared and not detached:
+                    STATE.title = STATE.title.replace("_Central", "") + "_demo-user.rvt"
+                elif detached:
+                    STATE.title = STATE.title + "_detached.rvt"
+                else:
+                    STATE.title = name
+                return self._send({"status": "success", "document_title": STATE.title, "file_path": path,
+                                   "is_workshared": workshared and not detached, "is_cloud": False,
+                                   "central_path": STATE.central_path, "detached": detached,
+                                   "message": "Workshared document opened. A local copy has been created."
+                                   if workshared and not detached else "Document opened (demo)."})
             return self._send({"error": "Provide file_path or cloud GUIDs"}, 400)
         if path == "/save_document/":
             return self._send({"status": "success", "message": "Document saved (demo)", "file_path": "C:\\Projects\\Demo Tower.rvt"})

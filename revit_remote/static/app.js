@@ -35,13 +35,15 @@
     history.replaceState(null, "", location.pathname);
   }
 
-  function toast(message, kind = "") {
+  function toast(message, kind = "", { sticky = false } = {}) {
     const host = $("#toasts");
     const el = document.createElement("div");
     el.className = "toast " + kind;
     el.textContent = message;
     host.appendChild(el);
-    setTimeout(() => el.remove(), 3600);
+    const dismiss = () => el.remove();
+    if (!sticky) setTimeout(dismiss, 3600);
+    return dismiss;
   }
 
   class ApiError extends Error {
@@ -218,13 +220,14 @@
   }
 
   async function openModel(payload) {
-    toast("Opening in Revit… this can take a while", "");
+    const dismiss = toast("Opening in Revit… this can take a while", "", { sticky: true });
     try {
       const r = await api("/api/document/open", { method: "POST", body: payload });
+      dismiss();
       toast(r.message || ("Opened " + (r.document_title || "")), "ok");
       state.views = null; state.elementsMeta = null;
       await refreshAll();
-    } catch (e) { toast(e.message, "bad"); }
+    } catch (e) { dismiss(); toast(e.message, "bad"); }
   }
 
   $("#btn-open-model").addEventListener("click", () => {
@@ -239,6 +242,8 @@
       </div>
       <div id="open-file" class="hidden">
         <div class="field"><label>Path on the workstation (local, network or Revit Server)</label><input id="op-path" placeholder="C:\\Projects\\Tower\\Tower_Central.rvt" autocapitalize="off" spellcheck="false"></div>
+        <p class="sub">A central file is opened through a local copy in your Documents folder, like Revit's own Open dialog.</p>
+        <label class="check"><input type="checkbox" id="op-newlocal"> Create a fresh local copy (rename my old one)</label>
       </div>
       <label class="check"><input type="checkbox" id="op-closews"> Open with all worksets closed (faster)</label>
       <label class="check"><input type="checkbox" id="op-detach"> Detach from central</label>
@@ -254,6 +259,7 @@
         if (!payload.cloud.project_guid || !payload.cloud.model_guid) { toast("Project and model GUIDs are required", "bad"); return; }
       } else {
         payload.file_path = $("#op-path").value.trim();
+        payload.new_local = $("#op-newlocal").checked;
         if (!payload.file_path) { toast("Enter a file path", "bad"); return; }
       }
       closeSheet();

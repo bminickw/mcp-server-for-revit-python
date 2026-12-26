@@ -117,6 +117,12 @@ the Autodesk account that is signed in there, and the phone talks to Revit. So:
   stores how to reopen it in `~/.revit_remote/recent_models.json`, and the
   Home tab lists those models with an **Open** button. Open each cloud model
   once at your desk and it is one tap away from the phone afterwards.
+- **File-based central models** (a `*_Central.rvt` on a server share) are
+  opened the way Revit's Open dialog does it: through a local copy named
+  `<Central>_<username>.rvt` in your Documents folder, created on first open
+  and reused afterwards. Never directly, which would lock the central for
+  everyone. Tick **Create a fresh local copy** (or pass `new_local`) to rename
+  the old local and start clean.
 - **Open another ›** on the Home tab also accepts GUIDs typed by hand (from
   an ACC model link, or from Claude: *"what are the GUIDs of this model?"*
   calls `get_document_info`), or a local/network/Revit Server path.
@@ -178,7 +184,7 @@ All routes under `/api/` need `Authorization: Bearer <token>` (or `?token=`).
 | `POST /api/elements/parameter` `{element_ids, parameter_name, value}` | Set an instance parameter |
 | `POST /api/elements/delete` `{element_ids}` | Delete elements |
 | `GET /api/document` | Active document: title, cloud GUIDs or central path, workshared/detached flags |
-| `POST /api/document/open` `{file_path | cloud{region,project_guid,model_guid} | key, detach, audit, close_worksets}` | Open a file or cloud model |
+| `POST /api/document/open` `{file_path | cloud{region,project_guid,model_guid} | key, detach, audit, close_worksets, new_local}` | Open a file or cloud model |
 | `GET /api/models/recent`, `POST /api/models/forget` `{key}` | Recently opened models |
 | `POST /api/document/save`, `POST /api/document/sync` | Save / synchronize |
 | `POST /api/code` `{code}` | Run IronPython inside Revit |

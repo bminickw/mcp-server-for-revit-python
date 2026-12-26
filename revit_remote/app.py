@@ -201,6 +201,8 @@ def create_app(
         }
         if body.get("close_worksets"):
             payload["close_worksets"] = True
+        if body.get("new_local"):
+            payload["new_local"] = True
         if body.get("key"):
             stored = recent_store.open_payload(body["key"])
             if not stored:

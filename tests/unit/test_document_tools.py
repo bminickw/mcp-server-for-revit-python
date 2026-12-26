@@ -107,3 +107,9 @@ class TestOpenCloudDocument:
         out = await doc_tools["get_document_info"](ctx=None)
         mock_revit_get.assert_called_once_with("/document_info/", None)
         assert '"model_guid": "m"' in out
+
+    async def test_new_local_flag(self, doc_tools, mock_revit_post):
+        await doc_tools["open_document"](ctx=None, file_path="C:/CLT101_Central.rvt", new_local=True)
+        call_data = mock_revit_post.call_args[0][1]
+        assert call_data["new_local"] is True
+        assert "cloud" not in call_data
