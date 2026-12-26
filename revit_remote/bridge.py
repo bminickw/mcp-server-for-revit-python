@@ -7,6 +7,8 @@ Claude does and gets identical behaviour.
 """
 
 import base64
+import json
+import re
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Union
 
 Response = Union[Dict[str, Any], str]
@@ -31,11 +33,34 @@ def _raise_if_error(response: Response) -> Dict[str, Any]:
         return response
     text = str(response)
     status = 502
+    payload: Dict[str, Any] = {}
     if "No Revit Routes server found" in text or "Could not connect" in text:
         status = 503
     elif "timed out" in text:
         status = 504
-    raise BridgeError(text, status=status)
+    else:
+        # main.py formats HTTP failures as "Error: <code> - <body>"; surface the
+        # Revit-side message and keep a 404 a 404.
+        match = re.match(r"^Error:\s*(\d{3})\s*-\s*(.*)$", text, re.S)
+        if match:
+            code, body = int(match.group(1)), match.group(2).strip()
+            try:
+                payload = json.loads(body)
+            except ValueError:
+                payload = {}
+            if isinstance(payload, dict) and (payload.get("error") or payload.get("message")):
+                text = str(payload.get("error") or payload.get("message"))
+                # Per-element failures carry the useful reason.
+                results = payload.get("results")
+                if isinstance(results, list) and results and isinstance(results[0], dict) and results[0].get("error"):
+                    text = str(results[0]["error"])
+            elif body:
+                text = body[:300]
+            if code == 404:
+                status = 404
+            elif code == 400:
+                status = 400
+    raise BridgeError(text, status=status, payload=payload)
 
 
 class RevitBridge:

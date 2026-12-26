@@ -193,9 +193,19 @@ def _make_elements():
                         "Phase Created": "New Construction",
                         "Level": level["name"],
                     },
+                    # typed extras: (value, storage_type, read_only)
+                    "extras": {
+                        "Area": ("132 SF", "Double", True),
+                        "Volume": ("88.0 CF", "Double", True),
+                        "Unconnected Height": ("10' 0\"", "Double", False),
+                        "Room Bounding": ("Yes" if cat == "Walls" else "No", "Integer", False),
+                    },
                 }
             )
     return elements
+
+
+READ_ONLY_PARAMS = ("Level", "Phase Created", "Area", "Volume")
 
 
 class DemoState:
@@ -220,13 +230,12 @@ class DemoState:
 
     def info(self, e):
         params = [
-            {"name": k, "value": v, "storage_type": "String", "is_read_only": k in ("Level", "Phase Created")}
+            {"name": k, "value": v, "storage_type": "String", "is_read_only": k in READ_ONLY_PARAMS}
             for k, v in sorted(e["parameters"].items())
         ]
         params += [
-            {"name": "Area", "value": "132 SF", "storage_type": "Double", "is_read_only": True},
-            {"name": "Volume", "value": "88.0 CF", "storage_type": "Double", "is_read_only": True},
-            {"name": "Unconnected Height", "value": "10' 0\"", "storage_type": "Double", "is_read_only": False},
+            {"name": k, "value": v[0], "storage_type": v[1], "is_read_only": v[2]}
+            for k, v in sorted(e.get("extras", {}).items())
         ]
         out = self.summary(e)
         out.update(
@@ -367,11 +376,25 @@ class DemoHandler(BaseHTTPRequestHandler):
                     results.append({"element_id": raw, "success": False, "error": "Element not found"})
                     continue
                 name = data.get("parameter_name")
-                if name in ("Level", "Phase Created"):
-                    results.append({"element_id": raw, "success": False, "error": "Parameter is read-only"})
+                value = data.get("value")
+                extras = e.get("extras", {})
+                if name in READ_ONLY_PARAMS or (name in extras and extras[name][2]):
+                    results.append({"element_id": raw, "success": False, "error": "Parameter '{}' is read-only".format(name)})
                     continue
-                e["parameters"][name] = data.get("value")
-                results.append({"element_id": raw, "success": True, "new_value": data.get("value")})
+                if name in extras:
+                    kind = extras[name][1]
+                    if kind == "Integer":
+                        value = "Yes" if str(value) in ("1", "True", "true", "Yes") else "No"
+                    elif kind == "Double" and not str(value).strip():
+                        results.append({"element_id": raw, "success": False, "error": "A length is required"})
+                        continue
+                    extras[name] = (value, kind, False)
+                elif name in e["parameters"]:
+                    e["parameters"][name] = "" if value is None else str(value)
+                else:
+                    results.append({"element_id": raw, "success": False, "error": "Parameter '{}' not found on element".format(name)})
+                    continue
+                results.append({"element_id": raw, "success": True, "new_value": value})
             ok = sum(1 for r in results if r["success"])
             return self._send({"status": "success" if ok else "error", "parameter_name": data.get("parameter_name"),
                                "message": "Updated '{}' on {} of {} element(s)".format(data.get("parameter_name"), ok, len(results)),
@@ -426,9 +449,28 @@ class DemoHandler(BaseHTTPRequestHandler):
         if path == "/sync_with_central/":
             return self._send({"status": "success", "message": "Synchronized with central (demo): {}".format(data.get("comment", ""))})
         if path == "/execute_code/":
+            # Run the snippet in a tiny sandbox with a fake `doc`, so the phone
+            # console behaves like the real route (output, or error + traceback).
+            import io
+            import traceback as tb
+            from contextlib import redirect_stdout
+            from types import SimpleNamespace
+
+            code = data.get("code", "")
+            if not code.strip():
+                return self._send({"error": "No code provided"}, 400)
+            fake_doc = SimpleNamespace(Title=STATE.title, PathName=STATE.file_path, IsWorkshared=bool(STATE.cloud or STATE.central_path))
+            buf = io.StringIO()
+            try:
+                with redirect_stdout(buf):
+                    exec(compile(code, "<revit-remote-demo>", "exec"), {"__builtins__": {"print": print, "len": len, "str": str, "range": range, "sorted": sorted, "list": list, "dict": dict, "ValueError": ValueError, "Exception": Exception}, "doc": fake_doc, "__revit__": None})
+            except Exception as exc:
+                return self._send({"error": "Code execution failed: {}".format(exc), "traceback": tb.format_exc(),
+                                   "output": buf.getvalue(), "code_executed": code,
+                                   "hints": ["This is the demo sandbox: only print() and plain Python run here."]}, 500)
             return self._send({"status": "success", "description": data.get("description", ""),
-                               "output": "Demo mode: code is not executed.\n{} characters received.".format(len(data.get("code", ""))),
-                               "code_executed": data.get("code", "")})
+                               "output": buf.getvalue() or "(no output)\nDemo sandbox: only print() and plain Python run here; in Revit the full API is available.",
+                               "code_executed": code})
         if path == "/list_families/":
             needle = (data.get("contains") or "").lower()
             seen, fams = set(), []

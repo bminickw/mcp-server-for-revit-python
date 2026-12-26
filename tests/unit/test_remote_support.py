@@ -166,3 +166,45 @@ class TestElementTools:
         self.post.return_value = {"status": "error", "error": "Parameter is read-only"}
         out = await self.tools["set_element_parameter"]([5], "Area", "1", ctx=None)
         assert "ERROR" in out and "read-only" in out
+
+
+# ---- input coercion & error unwrapping -------------------------------------------
+
+class TestCoercion:
+    def test_int_list_accepts_many_shapes(self):
+        from revit_remote.app import _int_list, _int_or
+        assert _int_list([1, "2", "x", None]) == [1, 2]
+        assert _int_list("2001") == [2001]
+        assert _int_list("2001, 2002 2003") == [2001, 2002, 2003]
+        assert _int_list(2002) == [2002]
+        assert _int_list({"a": 1}) == []
+        assert _int_list(None) == []
+        assert _int_or("lots", 500) == 500
+        assert _int_or(999999999, 500) == 100000
+        assert _int_or("0", 500) == 1
+
+    def test_bridge_unwraps_http_error_strings(self):
+        from revit_remote.bridge import BridgeError, _raise_if_error
+        with pytest.raises(BridgeError) as exc:
+            _raise_if_error('Error: 404 - {"error": "View \'Nope\' not found", "available_views": []}')
+        assert exc.value.status == 404 and exc.value.message == "View 'Nope' not found"
+        with pytest.raises(BridgeError) as exc:
+            _raise_if_error("Error: 500 - Internal Server Error")
+        assert exc.value.status == 502 and "Internal Server Error" in exc.value.message
+        with pytest.raises(BridgeError) as exc:
+            _raise_if_error("Error: Could not connect to the Revit instance on port 1 (port is pinned).")
+        assert exc.value.status == 503
+
+
+class TestAssistantWithoutCredentials:
+    async def test_run_reports_missing_credentials(self, monkeypatch):
+        assistant = Assistant(mcp_server=None)
+
+        def boom():
+            raise RuntimeError("The api_key client option must be set")
+
+        monkeypatch.setattr(assistant, "_get_client", boom)
+        events = [e async for e in assistant.run(None, "hi")]
+        assert [e["type"] for e in events] == ["conversation", "error", "done"]
+        assert "ant auth login" in events[1]["message"]
+        assert assistant.info()["available"] is False

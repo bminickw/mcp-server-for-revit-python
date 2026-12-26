@@ -10,9 +10,12 @@ unchanged between turns, as the API requires.
 import asyncio
 import json
 import os
+import logging
 import time
 import uuid
 from typing import Any, AsyncIterator, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = os.environ.get("REVIT_REMOTE_MODEL", "claude-opus-5-6")
 DEFAULT_EFFORT = os.environ.get("REVIT_REMOTE_EFFORT", "medium")
@@ -159,14 +162,25 @@ class Assistant:
 
     # ---- availability ------------------------------------------------------
 
+    NO_CREDENTIALS = (
+        "No Claude credentials on the workstation. Run `ant auth login` there "
+        "(or set ANTHROPIC_API_KEY) and restart remote.py."
+    )
+
     def info(self) -> Dict[str, Any]:
+        reason = None
+        if not anthropic_available():
+            reason = "Install the optional dependency: uv sync --extra remote"
+        else:
+            try:
+                self._get_client()
+            except Exception:
+                reason = self.NO_CREDENTIALS
         return {
-            "available": anthropic_available(),
+            "available": reason is None,
             "model": self.model,
             "effort": self.effort,
-            "reason": None if anthropic_available() else (
-                "Install the optional dependency: uv sync --extra remote"
-            ),
+            "reason": reason,
         }
 
     def _get_client(self):
@@ -175,8 +189,23 @@ class Assistant:
 
             # Credentials resolve from ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN
             # or an `ant auth login` profile; nothing is hard-coded here.
-            self._client = anthropic.AsyncAnthropic()
+            client = anthropic.AsyncAnthropic()
+            if not self._has_credentials(client):
+                raise RuntimeError("Could not resolve authentication method")
+            self._client = client
         return self._client
+
+    @staticmethod
+    def _has_credentials(client) -> bool:
+        """True when the SDK will be able to authenticate a request.
+
+        The SDK only discovers this at request time; checking up front lets the
+        phone show "sign in on the workstation" instead of a dead chat.
+        """
+        if getattr(client, "api_key", None) or getattr(client, "auth_token", None):
+            return True
+        # An `ant auth login` profile or other credential provider.
+        return getattr(client, "_token_cache", None) is not None
 
     # ---- conversations -------------------------------------------------------
 
@@ -238,11 +267,18 @@ class Assistant:
         conv = self.conversation(conversation_id)
         yield {"type": "conversation", "conversation_id": conv.id}
 
+        try:
+            client = self._get_client()
+            tools = await self.tool_definitions()
+        except Exception as exc:
+            logger.warning("Assistant unavailable: %s", exc)
+            yield {"type": "error", "message": self.NO_CREDENTIALS if "api_key" in str(exc).lower() or "auth" in str(exc).lower() else "Assistant failed to start: {}".format(exc)}
+            yield {"type": "done"}
+            return
+
         async with conv.lock:
             conv.messages.append({"role": "user", "content": user_text})
             conv.updated = time.time()
-            tools = await self.tool_definitions()
-            client = self._get_client()
 
             for _round in range(MAX_TOOL_ROUNDS + 1):
                 try:
@@ -280,6 +316,13 @@ class Assistant:
                     return
                 except anthropic.APIConnectionError:
                     yield {"type": "error", "message": "The workstation could not reach the Claude API (network error)."}
+                    yield {"type": "done"}
+                    return
+                except Exception as exc:  # noqa: BLE001 - the phone must always get an answer
+                    logger.exception("Assistant turn failed")
+                    conv.messages.pop()
+                    message = self.NO_CREDENTIALS if "authentication method" in str(exc).lower() else "Assistant error: {}".format(exc)
+                    yield {"type": "error", "message": message}
                     yield {"type": "done"}
                     return
 

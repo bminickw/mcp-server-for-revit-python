@@ -2,6 +2,7 @@
 """Starlette application serving the Revit Remote phone app and its API."""
 
 import json
+import re
 import os
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -38,13 +39,30 @@ async def _json_body(request: Request) -> Dict[str, Any]:
 
 
 def _int_list(values: Any) -> list:
+    """Coerce element ids from a list, a single number, or a comma/space separated string."""
+    if values is None:
+        return []
+    if isinstance(values, (int, float)):
+        values = [values]
+    elif isinstance(values, str):
+        values = [v for v in re.split(r"[\s,;]+", values) if v]
+    elif not isinstance(values, (list, tuple, set)):
+        return []
     out = []
-    for value in values or []:
+    for value in values:
         try:
             out.append(int(value))
         except (TypeError, ValueError):
             continue
     return out
+
+
+def _int_or(value: Any, default: int, lo: int = 1, hi: int = 100000) -> int:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, number))
 
 
 class TokenAuthMiddleware(BaseHTTPMiddleware):
@@ -139,7 +157,7 @@ def create_app(
     async def api_current_view_elements(request: Request):
         body = await _json_body(request)
         payload = {
-            "limit": int(body.get("limit", 500)),
+            "limit": _int_or(body.get("limit"), 500),
             "include_levels": bool(body.get("include_levels", True)),
             "include_location": bool(body.get("include_location", False)),
         }

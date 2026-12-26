@@ -123,7 +123,8 @@
     kv.innerHTML = rows.join("");
 
     const inst = $("#instances-row");
-    if (status.instances && status.instances.length > 1) {
+    // Show the switcher with several instances, or when the pinned one is unreachable but another Revit is.
+    if (status.instances && (status.instances.length > 1 || (!status.connected && status.instances.length))) {
       inst.classList.remove("hidden");
       inst.innerHTML = `<div class="card-title" style="margin-top:12px">Revit instances</div><div class="chips scroll-x">` +
         status.instances.map((i) => `<button class="chip ${i.is_active ? "active" : ""}" data-port="${i.port}">${esc(i.document || "no document")} <span class="n">:${i.port}</span></button>`).join("") + `</div>`;
@@ -136,6 +137,9 @@
     const info = status.assistant || {};
     state.assistant = info;
     $("#chat-availability").textContent = info.available ? `Model: ${info.model}` : (info.reason || "Assistant unavailable");
+    $("#chat-availability").classList.toggle("warn", !info.available);
+    // Keep the composer usable but make the problem obvious before a message is sent.
+    $("#chat-text").placeholder = info.available ? "Message Claude…" : "Claude unavailable on the workstation";
   }
 
   const row = (k, v, cls = "") => `<div class="row"><span class="k">${esc(k)}</span><span class="v ${cls}">${v == null ? "—" : fmt(v)}</span></div>`;
@@ -349,7 +353,7 @@
   function applyTransform() { vImg.style.transform = `translate(${viewer.x}px, ${viewer.y}px) scale(${viewer.scale})`; }
   const stage = $("#viewer-stage");
   stage.addEventListener("pointerdown", (e) => {
-    stage.setPointerCapture(e.pointerId);
+    try { stage.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ }
     viewer.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     viewer.start = snapshot();
   });

@@ -103,7 +103,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .list-meta { font-size: 12.5px; padding: 0 4px; }
 
 .search-row { display: flex; gap: 8px; }
-.search-row input { flex: 1; height: 44px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); padding: 0 14px; font-size: 16px; outline: none; }
+.search-row input { flex: 1; min-width: 0; height: 44px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); padding: 0 14px; font-size: 16px; outline: none; }
 .search-row input:focus { border-color: var(--accent); }
 .segmented { display: flex; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 4px; gap: 4px; }
 .seg { flex: 1; padding: 9px; border-radius: 9px; font-size: 14px; font-weight: 600; color: var(--muted); }
@@ -154,7 +154,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .param.editable .pv::after { content: " ›"; color: var(--accent); }
 .param.ro { opacity: .75; }
 .edit-row { display: flex; gap: 8px; }
-.edit-row input, .field input, .field textarea { flex: 1; height: 46px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg-2); padding: 0 12px; font-size: 16px; outline: none; width: 100%; }
+.edit-row input, .field input, .field textarea { flex: 1; min-width: 0; height: 46px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg-2); padding: 0 12px; font-size: 16px; outline: none; width: 100%; }
 .field textarea { height: auto; min-height: 120px; padding: 12px; font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
 .field label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
 .console-out { background: #050a14; border: 1px solid var(--line); border-radius: 12px; padding: 12px; font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow: auto; color: #c8f4ff; }
@@ -223,3 +223,5 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
 
 .row .v.mono { font-size: 12px; word-break: break-all; }
+
+.muted.warn { color: #fbbf24; }
