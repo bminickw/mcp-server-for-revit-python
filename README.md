@@ -120,7 +120,7 @@ They never conflict because they serve different roles, speak different protocol
 
 
 
-## Revit Remote: control Revit from your phone
+## Spatial BIM Remote: control Revit from your phone
 
 `remote.py` serves a phone-sized web app (installable to the home screen) that
 runs next to Revit and reuses this server's bridge and tools. From the phone you can
@@ -140,7 +140,7 @@ workstation. Access from outside the LAN is best done over Tailscale or a VPN;
 see [docs/PHONE_APP.md](docs/PHONE_APP.md) for setup, security notes, the
 Claude tab (sign in with `ant auth login` or `ANTHROPIC_API_KEY`) and the API.
 
-![Revit Remote on a phone](images/revit_remote_phone.png)
+![Spatial BIM Remote on a phone](images/revit_remote_phone.png)
 
 ## Getting Started
 

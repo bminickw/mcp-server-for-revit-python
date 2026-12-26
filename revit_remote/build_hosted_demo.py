@@ -1,4 +1,4 @@
-"""Build a self-contained, browser-only copy of the Revit Remote demo for hosting."""
+"""Build a self-contained, browser-only copy of the Spatial BIM Remote demo for hosting."""
 import base64, json, os, re, shutil, sys, urllib.request
 from pathlib import Path
 
@@ -49,13 +49,18 @@ print("views:", len(view_files), "elements:", len(data["elements"]), "data bytes
 
 # static assets with relative paths
 src = ROOT / "revit_remote" / "static"
+for sub in ("brand", "fonts"):
+    shutil.copytree(src / sub, STATIC / sub, dirs_exist_ok=True)
 for f in ("styles.css", "app.js", "icon.svg", "icon-192.png", "icon-512.png"):
     shutil.copy(src / f, STATIC / f)
+# font files sit next to the stylesheet in the hosted copy
+css_path = STATIC / "styles.css"
+css_path.write_text(css_path.read_text().replace('url("/static/', 'url("'))
 html = (src / "index.html").read_text()
 html = html.replace('href="/manifest.webmanifest"', 'href="manifest.webmanifest"')
 html = html.replace('"/static/', '"static/')
 html = html.replace("<title>", "<title>", 1)
-search = ('<meta name="claude:search" content="Revit Remote demo: a phone-sized web app for seeing and controlling '
+search = ('<meta name="claude:search" content="Spatial BIM Remote demo: a phone-sized web app for seeing and controlling '
           'Autodesk Revit from a phone, running here against a built-in sample model with no Revit needed. '
           'Browse views as zoomable images, inspect elements and edit parameters, open models, save and sync, '
           'and chat with a scripted assistant that shows tool calls. Dark mobile dashboard, like a BIM viewer or remote control app.">')

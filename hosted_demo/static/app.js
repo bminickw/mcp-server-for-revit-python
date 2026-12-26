@@ -1,4 +1,4 @@
-/* Revit Remote — phone app logic (no build step, plain ES2019) */
+/* Spatial BIM Remote — phone app logic (no build step, plain ES2019) */
 (() => {
   "use strict";
 
@@ -301,7 +301,7 @@
     try {
       if (action === "refresh") { toast("Refreshing…"); await refreshAll(); state.views = null; state.elementsMeta = null; }
       else if (action === "save") { const r = await api("/api/document/save", { method: "POST", body: {} }); toast(r.message || "Saved", "ok"); }
-      else if (action === "sync") { confirmSheet("Synchronize with central?", "Relinquishes all and syncs with the comment “Synced from Revit Remote”.", "Sync now", async () => { const r = await api("/api/document/sync", { method: "POST", body: {} }); toast(r.message || "Synced", "ok"); }); }
+      else if (action === "sync") { confirmSheet("Synchronize with central?", "Relinquishes all and syncs with the comment “Synced from Spatial BIM Remote”.", "Sync now", async () => { const r = await api("/api/document/sync", { method: "POST", body: {} }); toast(r.message || "Synced", "ok"); }); }
       else if (action === "view") { if (state.currentView) openViewer(state.currentView.view_name); else toast("No active view", "bad"); }
     } catch (e) { toast(e.message, "bad"); }
   }));
@@ -575,7 +575,7 @@
       <h3>Pairing</h3>
       <div class="field"><label>Token</label><input id="token-input" value="${esc(state.token)}" autocapitalize="off"></div>
       <div class="btn-row"><button class="btn secondary" id="token-save">Update token</button><button class="btn danger" id="token-forget">Forget this phone</button></div>
-      <p class="muted small">Revit Remote ${navigator.standalone || matchMedia("(display-mode: standalone)").matches ? "is installed as an app." : "can be installed: Share → Add to Home Screen."}</p>
+      <p class="muted small">Spatial BIM Remote ${navigator.standalone || matchMedia("(display-mode: standalone)").matches ? "is installed as an app." : "can be installed: Share → Add to Home Screen."}</p>
     `);
     $("#code-run").addEventListener("click", async () => {
       const out = $("#code-out"); out.classList.remove("hidden"); out.textContent = "Running…";

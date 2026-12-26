@@ -263,7 +263,7 @@ def create_app(
     async def api_sync(request: Request):
         body = await _json_body(request)
         payload = {
-            "comment": body.get("comment", "Synced from Revit Remote"),
+            "comment": body.get("comment", "Synced from Spatial BIM Remote"),
             "compact": bool(body.get("compact", False)),
             "relinquish_all": bool(body.get("relinquish_all", True)),
         }
@@ -276,7 +276,7 @@ def create_app(
         code = body.get("code", "")
         if not code.strip():
             return _error("code is required")
-        payload = {"code": code, "description": body.get("description", "Run from Revit Remote")}
+        payload = {"code": code, "description": body.get("description", "Run from Spatial BIM Remote")}
         return JSONResponse(await bridge.post("/execute_code/", payload, timeout=120.0))
 
     # ---- assistant ---------------------------------------------------------------

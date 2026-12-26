@@ -1,6 +1,6 @@
-# Revit Remote: the phone app
+# Spatial BIM Remote: the phone app
 
-Revit Remote lets you see and control Revit on your workstation from your phone.
+Spatial BIM Remote (the `revit_remote` package) lets you see and control Revit on your workstation from your phone.
 It is a small web server (`remote.py`) that runs next to Revit and serves a
 phone-sized web app you install on the home screen. It reuses the same
 pyRevit Routes bridge and the same MCP tools as `main.py`, so anything Claude
@@ -200,3 +200,12 @@ phone assistant both get:
 `get_selected_elements`, `select_elements`, `get_element_info`,
 `set_element_parameter`, `delete_elements`, `activate_view`, `get_document_info`;
 and `open_document` now opens cloud models by GUID.
+
+## Branding
+
+The app carries the Spatial BIM identity: navy surfaces, vellum text, blue accents and the
+isometric logo mark, with Big Shoulders Display for headings, Inter for body copy and IBM Plex
+Mono for labels and data. Fonts are self-hosted under `revit_remote/static/fonts/` so the app
+renders the same on a phone with no internet access. Colours live as CSS variables at the top of
+`revit_remote/static/styles.css`; the logo and home-screen icons are in `revit_remote/static/brand/`
+and `revit_remote/static/icon-*.png`.

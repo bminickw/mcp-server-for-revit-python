@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
-<meta name="theme-color" content="#0b1220">
+<meta name="theme-color" content="#0B1420">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Revit">
-<title>Revit Remote</title>
-<meta name="claude:search" content="Revit Remote demo: a phone-sized web app for seeing and controlling Autodesk Revit from a phone, running here against a built-in sample model with no Revit needed. Browse views as zoomable images, inspect elements and edit parameters, open models, save and sync, and chat with a scripted assistant that shows tool calls. Dark mobile dashboard, like a BIM viewer or remote control app.">
+<meta name="apple-mobile-web-app-title" content="Spatial BIM">
+<title>Spatial BIM Remote</title>
+<meta name="claude:search" content="Spatial BIM Remote demo: a phone-sized web app for seeing and controlling Autodesk Revit from a phone, running here against a built-in sample model with no Revit needed. Browse views as zoomable images, inspect elements and edit parameters, open models, save and sync, and chat with a scripted assistant that shows tool calls. Dark mobile dashboard, like a BIM viewer or remote control app.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="static/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="static/icon-192.png">
@@ -19,9 +19,9 @@
 
 <header class="topbar">
   <div class="brand">
-    <img src="static/icon.svg" alt="" class="brand-icon">
+    <img src="static/brand/logo.png" alt="Spatial BIM" class="brand-icon">
     <div>
-      <div class="brand-title">Revit Remote</div>
+      <div class="brand-title">Spatial <em>BIM</em><span class="tag">REMOTE</span></div>
       <div class="brand-sub" id="doc-title">Connecting…</div>
     </div>
   </div>
@@ -114,7 +114,7 @@
   <section class="screen chat" id="screen-chat">
     <div class="chat-log" id="chat-log">
       <div class="chat-empty" id="chat-empty">
-        <img src="static/icon.svg" alt="" class="chat-empty-icon">
+        <img src="static/brand/logo.png" alt="" class="chat-empty-icon">
         <h2>Ask Claude to look at or change the model</h2>
         <p>Claude runs on your workstation with the same Revit tools, and sends back pictures of what it did.</p>
         <div class="suggestions">
@@ -170,7 +170,9 @@
 <!-- ================= PAIR SCREEN ================= -->
 <div class="pair hidden" id="pair">
   <div class="pair-card">
-    <img src="static/icon.svg" alt="" class="pair-icon">
+    <img src="static/brand/logo.png" alt="" class="pair-icon">
+    <div class="pair-wordmark">Spatial <em>BIM</em></div>
+    <p class="pair-tagline">Design. Model. Build Smarter.</p>
     <h1>Pair this phone</h1>
     <p>Scan the QR code shown at <code>http://localhost:8787/pair</code> on your workstation, or type the pairing token below.</p>
     <input type="text" id="pair-token" placeholder="Pairing token" autocapitalize="off" autocomplete="off" spellcheck="false">

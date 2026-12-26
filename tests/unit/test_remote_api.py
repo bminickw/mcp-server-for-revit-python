@@ -107,7 +107,7 @@ class TestAuth:
     def test_static_shell_is_public(self, client):
         res = client.get("/")
         assert res.status_code == 200
-        assert "Revit Remote" in res.text
+        assert "Spatial BIM" in res.text
 
     def test_pair_page_from_loopback_shows_link(self, client):
         res = client.get("/pair")  # TestClient connects from "testclient" host

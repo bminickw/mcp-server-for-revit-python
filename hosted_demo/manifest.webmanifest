@@ -1,13 +1,13 @@
 {
-  "name": "Revit Remote",
-  "short_name": "Revit",
-  "description": "See and control Revit on your workstation from your phone.",
+  "name": "Spatial BIM Remote",
+  "short_name": "Spatial BIM",
+  "description": "Spatial BIM Remote: see and control Revit on your workstation from your phone.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#0b1220",
-  "theme_color": "#0b1220",
+  "background_color": "#0B1420",
+  "theme_color": "#0B1420",
   "icons": [
     {
       "src": "static/icon-192.png",

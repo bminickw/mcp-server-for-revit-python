@@ -48,7 +48,7 @@ def lan_addresses() -> List[str]:
 
 def print_banner(host: str, port: int, token: str, urls: List[str], demo: bool) -> None:
     print("=" * 64)
-    print("  Revit Remote" + ("  (DEMO MODE - fake Revit data)" if demo else ""))
+    print("  Spatial BIM Remote" + ("  (DEMO MODE - fake Revit data)" if demo else ""))
     print("=" * 64)
     print("  Pairing token: {}".format(token))
     print("  Token file:    {}".format(token_path()))
