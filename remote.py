@@ -46,6 +46,18 @@ def lan_addresses() -> List[str]:
     return addresses
 
 
+def _port_is_free(host: str, port: int) -> bool:
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind((host, port))
+        except OSError:
+            return False
+    return True
+
+
 def print_banner(host: str, port: int, token: str, urls: List[str], demo: bool) -> None:
     print("=" * 64)
     print("  Spatial BIM Remote" + ("  (DEMO MODE - fake Revit data)" if demo else ""))
@@ -82,6 +94,13 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     token = load_or_create_token(explicit=args.token)
+    if len(token) < 12:
+        print("WARNING: the pairing token is short ({} characters). Anyone who can reach this port can guess it; "
+              "use a longer --token or let the app generate one.".format(len(token)), flush=True)
+    if not _port_is_free(args.host, args.port):
+        print("ERROR: port {} on {} is already in use. Is another copy of Spatial BIM Remote running? "
+              "Stop it, or start this one with --port <other>.".format(args.port, args.host), flush=True)
+        return 2
 
     import uvicorn
 

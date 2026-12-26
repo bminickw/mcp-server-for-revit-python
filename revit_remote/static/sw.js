@@ -1,5 +1,5 @@
-/* Revit Remote service worker: cache the app shell, never cache the API. */
-const CACHE = "revit-remote-v1";
+/* Spatial BIM Remote service worker: cache the app shell, never cache the API. */
+const CACHE = "spatial-bim-remote-v2";
 const SHELL = [
   "/",
   "/static/styles.css",
@@ -7,6 +7,11 @@ const SHELL = [
   "/static/icon.svg",
   "/static/icon-192.png",
   "/static/icon-512.png",
+  "/static/brand/logo.png",
+  "/static/fonts/big-shoulders-display.woff2",
+  "/static/fonts/inter.woff2",
+  "/static/fonts/ibm-plex-mono-400.woff2",
+  "/static/fonts/ibm-plex-mono-500.woff2",
   "/manifest.webmanifest",
 ];
 
@@ -34,8 +39,10 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     fetch(event.request)
       .then((response) => {
-        const copy = response.clone();
-        caches.open(CACHE).then((cache) => cache.put(event.request, copy));
+        if (response && response.ok) {
+          const copy = response.clone();
+          caches.open(CACHE).then((cache) => cache.put(event.request, copy));
+        }
         return response;
       })
       .catch(() => caches.match(event.request).then((hit) => hit || caches.match("/")))

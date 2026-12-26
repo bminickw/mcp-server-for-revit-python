@@ -99,7 +99,9 @@ def _parameter_value(param):
             value_string = param.AsValueString()
             if value_string:
                 return normalize_string(value_string)
-            return element_id_value(eid) if eid else None
+            if eid is None or eid == DB.ElementId.InvalidElementId:
+                return None
+            return element_id_value(eid)
     except Exception:
         pass
     return None
@@ -150,7 +152,11 @@ def _set_parameter_value(param, value):
             return True
         return param.Set(float(value))
     if storage == DB.StorageType.ElementId:
-        return param.Set(DB.ElementId(int(value)))
+        try:
+            return param.Set(DB.ElementId(int(value)))
+        except (TypeError, ValueError):
+            # e.g. a level or phase given by name
+            return param.SetValueString(u"{}".format(value))
     raise ValueError("Unsupported storage type: {}".format(storage))
 
 

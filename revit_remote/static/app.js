@@ -389,6 +389,7 @@
   }
   async function loadViewerImage() {
     $("#viewer-spinner").classList.remove("hidden");
+    $("#viewer-error").classList.add("hidden");
     vImg.classList.add("hidden");
     resetTransform();
     try {
@@ -397,12 +398,20 @@
       if (vImg.src.startsWith("blob:")) URL.revokeObjectURL(vImg.src);
       vImg.src = URL.createObjectURL(blob);
       vImg.onload = () => { $("#viewer-spinner").classList.add("hidden"); vImg.classList.remove("hidden"); };
-    } catch (e) { $("#viewer-spinner").classList.add("hidden"); toast(e.message, "bad"); }
+      $("#viewer-error").classList.add("hidden");
+    } catch (e) {
+      $("#viewer-spinner").classList.add("hidden");
+      const box = $("#viewer-error");
+      box.innerHTML = `<p>${esc(e.message)}</p><button class="btn secondary small" id="viewer-retry">Try again</button>`;
+      box.classList.remove("hidden");
+      $("#viewer-retry").addEventListener("click", loadViewerImage);
+    }
   }
   function resetTransform() { viewer.scale = 1; viewer.x = 0; viewer.y = 0; applyTransform(); }
   function applyTransform() { vImg.style.transform = `translate(${viewer.x}px, ${viewer.y}px) scale(${viewer.scale})`; }
   const stage = $("#viewer-stage");
   stage.addEventListener("pointerdown", (e) => {
+    if (e.target.closest("button")) return; // let the retry button take the tap
     try { stage.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ }
     viewer.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     viewer.start = snapshot();
@@ -472,8 +481,10 @@
       .concat(counts.map(([c, n]) => `<button class="chip ${state.elementFilter === c ? "active" : ""}" data-c="${esc(c)}">${esc(c)} <span class="n">${fmt(n)}</span></button>`)).join("");
     $$("[data-c]", $("#elements-filters")).forEach((b) => b.addEventListener("click", () => { state.elementFilter = b.dataset.c; renderElements(); }));
 
-    const rows = state.elements.filter((e) => (state.elementFilter === "all" || e.category === state.elementFilter) &&
-      (!q || [e.name, e.category, e.level, e.type_name, String(e.element_id)].some((f) => f && norm(f).includes(q)))).slice(0, 400);
+    const matching = state.elements.filter((e) => (state.elementFilter === "all" || e.category === state.elementFilter) &&
+      (!q || [e.name, e.category, e.level, e.type_name, String(e.element_id)].some((f) => f && norm(f).includes(q))));
+    const rows = matching.slice(0, 400);
+    if (matching.length > rows.length) $("#elements-meta").textContent = `${state.elementsMeta.text} · showing the first ${rows.length} of ${fmt(matching.length)}, search or filter to narrow`;
     $("#elements-list").innerHTML = rows.length ? rows.map((e) =>
       `<button class="item" data-id="${e.element_id}"><div class="ico">${CAT_ICONS[e.category] || "▫"}</div><div class="body"><div class="t">${esc(e.name || e.type_name || "Element")}</div><div class="s">${esc(e.category || "")}${e.level ? " · " + esc(e.level) : ""}</div></div><div class="right">#${e.element_id}</div></button>`).join("")
       : `<div class="muted pad">${state.elementSource === "selection" ? "Nothing is selected in Revit." : "No elements match."}</div>`;
@@ -695,7 +706,7 @@
   boot();
   setInterval(() => { if (!document.hidden && state.token && !state.chatBusy) api("/api/status").then(setStatus).catch(() => {}); }, 15000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden && state.token) refreshAll(); });
-  if ("serviceWorker" in navigator && location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1") {
-    navigator.serviceWorker && navigator.serviceWorker.register("/sw.js").catch(() => {});
+  if ("serviceWorker" in navigator && window.isSecureContext) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
   }
 })();

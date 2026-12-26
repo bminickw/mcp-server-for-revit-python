@@ -183,7 +183,7 @@ code { font-family: var(--font-mono); font-size: 0.92em; background: var(--bg-2)
 .param.ro { opacity: .75; }
 .edit-row { display: flex; gap: 8px; }
 .edit-row input, .field input, .field textarea { flex: 1; min-width: 0; height: 46px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--bg-2); padding: 0 12px; font-size: 16px; outline: none; width: 100%; }
-.field textarea { height: auto; min-height: 120px; padding: 12px; font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
+.field textarea { height: auto; min-height: 120px; padding: 12px; font-family: var(--font-mono); font-size: 16px; }
 .field label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
 .console-out { background: #050a14; border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow: auto; color: #c8f4ff; }
 
@@ -258,3 +258,8 @@ code { font-family: var(--font-mono); font-size: 0.92em; background: var(--bg-2)
 .muted.warn { color: #fbbf24; }
 
 .item .icon-btn.small { width: 34px; height: 34px; min-width: 34px; margin-left: 6px; font-size: 14px; color: var(--muted); }
+
+.viewer-error { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center; background: var(--bg); color: var(--muted); font-size: 14px; }
+.viewer-error p { margin: 0; max-width: 320px; }
+
+.viewer-actions .btn { font-size: 11px; letter-spacing: .06em; padding: 0 10px; white-space: nowrap; }
