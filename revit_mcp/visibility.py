@@ -73,6 +73,14 @@ def _template_controls(doc, view, built_in_param):
         return False
 
 
+def _workset_id_value(workset_id):
+    """Integer value of a WorksetId on any Revit version."""
+    try:
+        return int(workset_id.IntegerValue)
+    except AttributeError:
+        return int(workset_id.Value)
+
+
 def _workset_id_set(raw_ids):
     ids = HashSet[DB.WorksetId]()
     for raw in raw_ids or []:
@@ -134,7 +142,12 @@ def _filter_row(doc, view, filter_id):
 
 def _filters_response(doc, view):
     applied = []
-    for fid in view.GetFilters():
+    supported = True
+    try:
+        filter_ids = list(view.GetFilters())
+    except Exception:
+        filter_ids, supported = [], False  # schedules, legends and the like have no filters
+    for fid in filter_ids:
         try:
             applied.append(_filter_row(doc, view, fid))
         except Exception as e:
@@ -155,9 +168,9 @@ def _filters_response(doc, view):
         except Exception:
             continue
     available.sort(key=lambda f: f["name"].lower())
-    allowed = True
+    allowed = supported
     try:
-        allowed = bool(view.AreGraphicsOverridesAllowed())
+        allowed = supported and bool(view.AreGraphicsOverridesAllowed())
     except Exception:
         pass
     return {
@@ -181,14 +194,14 @@ def _worksets_response(doc, uidoc, view):
         }
     active_id = None
     try:
-        active_id = doc.GetWorksetTable().GetActiveWorksetId().IntegerValue
+        active_id = _workset_id_value(doc.GetWorksetTable().GetActiveWorksetId())
     except Exception:
         pass
     rows = []
     collector = DB.FilteredWorksetCollector(doc).OfKind(DB.WorksetKind.UserWorkset)
     for ws in collector:
         try:
-            wid = ws.Id.IntegerValue
+            wid = _workset_id_value(ws.Id)
             row = {
                 "workset_id": wid,
                 "name": normalize_string(ws.Name),
@@ -428,6 +441,18 @@ def register_visibility_routes(api):
                     data={"error": "workset_ids is required"}, status=400
                 )
             open_them = bool(data.get("open", True))
+            if not open_them:
+                try:
+                    table = doc.GetWorksetTable()
+                    active = table.GetActiveWorksetId()
+                    if ids.Contains(active):
+                        return routes.make_response(
+                            data={"error": "The active workset '{}' cannot be closed. Make another workset active first.".format(
+                                normalize_string(table.GetWorkset(active).Name))},
+                            status=400,
+                        )
+                except Exception:
+                    pass
             if doc.IsModifiable:
                 return routes.make_response(
                     data={"error": "Finish the current edit in Revit first: worksets cannot be opened or closed inside a transaction"},
@@ -552,7 +577,7 @@ def register_visibility_routes(api):
                 data={
                     "status": "success",
                     "message": "Active workset is now '{}'".format(normalize_string(ws.Name)),
-                    "workset_id": wid.IntegerValue,
+                    "workset_id": _workset_id_value(wid),
                 }
             )
         except Exception as e:
@@ -603,6 +628,13 @@ def register_visibility_routes(api):
         if not isinstance(filter_elem, DB.FilterElement):
             return routes.make_response(data={"error": "Filter not found"}, status=404)
         view_name = normalize_string(get_element_name(view))
+        try:
+            if not view.AreGraphicsOverridesAllowed():
+                return routes.make_response(
+                    data={"error": "'{}' does not support view filters".format(view_name)}, status=409
+                )
+        except Exception:
+            pass
         if _template_controls(doc, view, DB.BuiltInParameter.VIS_GRAPHICS_FILTERS):
             return routes.make_response(
                 data={"error": "Filters in '{}' are controlled by its view template. Edit the template or detach it first.".format(view_name)},
@@ -633,6 +665,8 @@ def register_visibility_routes(api):
                     view.AddFilter(fid)
                 changes = []
                 if "enabled" in data and data["enabled"] is not None:
+                    if not hasattr(view, "SetIsFilterEnabled"):
+                        raise Exception("Enabling/disabling a filter needs Revit 2021 or newer; use Visible to hide its elements instead")
                     view.SetIsFilterEnabled(fid, bool(data["enabled"]))
                     changes.append("enabled" if data["enabled"] else "disabled")
                 if "visible" in data and data["visible"] is not None:
@@ -712,7 +746,9 @@ def register_visibility_routes(api):
                     data={"error": "No active Revit document"}, status=503
                 )
             data = _parse_body(request)
-            raw_ids = data.get("link_ids") or [data.get("link_id")]
+            raw_ids = [r for r in (data.get("link_ids") or [data.get("link_id")]) if r is not None]
+            if not raw_ids:
+                return routes.make_response(data={"error": "link_ids is required"}, status=400)
             load = bool(data.get("load", True))
             if doc.IsModifiable:
                 return routes.make_response(

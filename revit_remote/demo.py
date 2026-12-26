@@ -918,7 +918,73 @@ class DemoAssistant:
                 await asyncio.sleep(0.02)
             yield {"type": "text", "text": message}
 
-        if "select" in text and "comment" not in text:
+        import re as _re
+        cat_match = _re.search(r"\b(hide|show|turn (?:off|on))\s+(?:the\s+)?([a-z][a-z /&-]{2,40}?)(?:\s+(?:category|categories|in this view|in the view))?\s*[.!?]?$", text)
+        cat_row = None
+        if cat_match:
+            wanted = cat_match.group(2).strip().rstrip("s")
+            for c in STATE.categories:
+                if c["name"].lower().rstrip("s") == wanted:
+                    cat_row = c
+                    break
+        # "close the MEP workset" / "open workset structure" are commands; "which worksets are open?" is a question
+        ws_cmd = _re.search(r"\b(close|open)\s+(?:the\s+)?(?:\S.*?\s+)?workset", text) if "workset" in text else None
+        if cat_row is not None:
+            visible = cat_match.group(1) in ("show", "turn on")
+            async for ev in self._tool("set_category_visibility", {"category_ids": [cat_row["category_id"]], "visible": visible, "view_name": STATE.active_view}):
+                yield ev
+            async for ev in self._tool("get_revit_view", {"view_name": STATE.active_view}):
+                yield ev
+            async for ev in say("{} {} in {}. Here is the view now; the Visibility button on the Home screen lists every category.".format(
+                    "Showed" if visible else "Hid", cat_row["name"], STATE.active_view)):
+                yield ev
+        elif ws_cmd:
+            closing = ws_cmd.group(1) == "close"
+            target = None
+            for w in STATE.worksets:
+                if w["name"].lower() in text or w["name"].lower().split(" - ")[-1] in text:
+                    target = w
+                    break
+            if target is None:
+                async for ev in self._tool("get_worksets", {}):
+                    yield ev
+                async for ev in say("Which workset? The model has " + ", ".join(w["name"] for w in STATE.worksets) + "."):
+                    yield ev
+            else:
+                failure = None
+                async for ev in self._tool("set_worksets_open", {"workset_ids": [target["workset_id"]], "open": not closing}):
+                    if ev.get("type") == "tool_result" and (ev.get("is_error") or '"error"' in ev.get("text", "")):
+                        failure = ev["text"]
+                    yield ev
+                if failure:
+                    try:
+                        failure = json.loads(failure).get("error") or failure
+                    except Exception:
+                        pass
+                    async for ev in say("Revit would not do that: {}".format(failure)):
+                        yield ev
+                else:
+                    async for ev in say("{} the {} workset. Elements on it {} in every view now.".format(
+                            "Closed" if closing else "Opened", target["name"], "are hidden" if closing else "show again")):
+                        yield ev
+        elif "workset" in text or "filter" in text or "link" in text:
+            tool = "get_worksets" if "workset" in text else ("get_view_filters" if "filter" in text else "get_revit_links")
+            async for ev in self._tool(tool, {"view_name": STATE.active_view}):
+                yield ev
+            if tool == "get_worksets":
+                opened = [w["name"] for w in STATE.worksets if w["is_open"]]
+                closed = [w["name"] for w in STATE.worksets if not w["is_open"]]
+                msg = "Open worksets: {}. Closed: {}. Ask me to open or close one, or use Visibility on the Home screen.".format(
+                    ", ".join(opened), ", ".join(closed) or "none")
+            elif tool == "get_view_filters":
+                names = [f["name"] for f in STATE.filters_response(STATE.active_view)["filters"]]
+                msg = "{} has {} filter(s): {}. Use Visibility > Filters to enable, hide, add or remove them.".format(
+                    STATE.active_view, len(names), ", ".join(names) or "none")
+            else:
+                msg = "Links: " + "; ".join("{} ({})".format(l["name"], "loaded" if l["loaded"] else "unloaded") for l in STATE.links) + "."
+            async for ev in say(msg):
+                yield ev
+        elif "select" in text and "comment" not in text:
             async for ev in self._tool("get_selected_elements", {}):
                 yield ev
             async for ev in say("Two walls are selected in Revit right now: #2001 (Generic - 8\", Level 1) "

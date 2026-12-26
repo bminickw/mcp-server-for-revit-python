@@ -152,7 +152,10 @@ uv run remote.py --demo
 
 Demo mode starts a fake pyRevit Routes server with a small sample model,
 draws plan/section/3D images, and uses a scripted assistant (no API key) so
-you can click through every screen.
+you can click through every screen. The scripted assistant understands a few
+phrases, for example "show me Level 2", "select the doors", "hide topography",
+"close the mechanical workset", "which worksets are open?" and "what filters
+are on this view"; it drives the same MCP tools the real assistant uses.
 
 ## Options and environment
 

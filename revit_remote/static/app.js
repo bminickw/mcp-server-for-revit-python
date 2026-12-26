@@ -305,8 +305,8 @@
       if (action === "refresh") { toast("Refreshing…"); await refreshAll(); state.views = null; state.elementsMeta = null; }
       else if (action === "save") { const r = await api("/api/document/save", { method: "POST", body: {} }); toast(r.message || "Saved", "ok"); }
       else if (action === "sync") { confirmSheet("Synchronize with central?", "Relinquishes all and syncs with the comment “Synced from Spatial BIM Remote”.", "Sync now", async () => { const r = await api("/api/document/sync", { method: "POST", body: {} }); toast(r.message || "Synced", "ok"); }); }
-      else if (action === "view") { if (state.currentView) openViewer(state.currentView.view_name); else toast("No active view", "bad"); }
-      else if (action === "visibility") { if (state.currentView) openVisibility(state.currentView.view_name); else toast("No active view", "bad"); }
+      else if (action === "view") { if (state.currentView) openViewer(state.currentView.view_name); else toast(noViewReason(), "bad"); }
+      else if (action === "visibility") { if (state.currentView) openVisibility(state.currentView.view_name); else toast(noViewReason(), "bad"); }
     } catch (e) { toast(e.message, "bad"); }
   }));
   $("#btn-open-current").addEventListener("click", () => state.currentView && openViewer(state.currentView.view_name));
@@ -576,6 +576,12 @@
   const VIS_TABS = [["worksets", "Worksets"], ["filters", "Filters"], ["links", "Links"], ["model", "Model"], ["annotation", "Annotation"]];
   const vis = { view: null, tab: "worksets", search: "", data: {}, busy: false };
 
+  // Why there is no view to act on: Revit offline, no document, or just no view yet.
+  function noViewReason() {
+    if (state.status && !state.status.connected) return "Revit is not connected";
+    if (state.status && !state.status.document_title) return "No document is open in Revit";
+    return "No active view yet. Pull down to refresh.";
+  }
   function visSwitch(on, attrs, label) {
     return `<button type="button" class="switch ${on ? "on" : ""}" role="switch" aria-checked="${on ? "true" : "false"}" aria-label="${esc(label || "")}" ${attrs}><span class="knob"></span></button>`;
   }

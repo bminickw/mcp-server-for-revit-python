@@ -110,7 +110,32 @@
         const sel = live(d).filter((e) => d.selection.includes(e.element_id));
         const selText = sel.map((e) => "#" + e.element_id + " (" + e.name + ", " + e.level + ")").join(" and ") || "nothing";
         try {
-          if (named && !/select|delete|comment|set /.test(text)) {
+          const V = ensureVis(d);
+          const catMatch = text.match(/\b(hide|show|turn (?:off|on))\s+(?:the\s+)?([a-z][a-z \/&-]{2,40}?)(?:\s+(?:category|categories|in this view|in the view))?\s*[.!?]?$/);
+          const catRow = catMatch && V.categories.find((c) => c.name.toLowerCase().replace(/s$/, "") === catMatch[2].trim().replace(/s$/, ""));
+          const wsTarget = /workset/.test(text) && V.worksets.find((w) => text.includes(w.name.toLowerCase()) || text.includes(w.name.toLowerCase().split(" - ").pop()));
+          if (catRow) {
+            const visible = catMatch[1] === "show" || catMatch[1] === "turn on";
+            const hidden = new Set(V.hiddenCats[d.active_view] || []); visible ? hidden.delete(catRow.category_id) : hidden.add(catRow.category_id); V.hiddenCats[d.active_view] = [...hidden];
+            await tool("set_category_visibility", { category_ids: [catRow.category_id], visible, view_name: d.active_view }, (visible ? "Showed" : "Hid") + " 1 category in '" + d.active_view + "'");
+            await tool("get_revit_view", { view_name: d.active_view }, "", d.view_files[d.active_view]);
+            await say((visible ? "Showed " : "Hid ") + catRow.name + " in " + d.active_view + ". Here is the view now; the Visibility button on the Home screen lists every category.");
+          } else if (/\b(close|open)\s+(?:the\s+)?(?:\S.*?\s+)?workset/.test(text)) {
+            const closing = /\bclose\s/.test(text);
+            if (!wsTarget) { await tool("get_worksets", {}, JSON.stringify({ worksets: V.worksets.map((w) => w.name) })); await say("Which workset? The model has " + V.worksets.map((w) => w.name).join(", ") + "."); }
+            else if (closing && wsTarget.is_active) { await tool("set_worksets_open", { workset_ids: [wsTarget.workset_id], open: false }, JSON.stringify({ error: "The active workset '" + wsTarget.name + "' cannot be closed. Make another workset active first." })); await say("Revit would not do that: the active workset '" + wsTarget.name + "' cannot be closed. Make another workset active first (Visibility > Worksets)."); }
+            else { wsTarget.is_open = !closing; await tool("set_worksets_open", { workset_ids: [wsTarget.workset_id], open: !closing }, (closing ? "Closed" : "Opened") + " 1 workset(s)"); await say((closing ? "Closed the " : "Opened the ") + wsTarget.name + " workset. Elements on it " + (closing ? "are hidden" : "show again") + " in every view now."); }
+          } else if (/workset/.test(text)) {
+            await tool("get_worksets", { view_name: d.active_view }, JSON.stringify({ worksets: V.worksets.map((w) => ({ name: w.name, is_open: w.is_open })) }));
+            await say("Open worksets: " + V.worksets.filter((w) => w.is_open).map((w) => w.name).join(", ") + ". Closed: " + (V.worksets.filter((w) => !w.is_open).map((w) => w.name).join(", ") || "none") + ". Ask me to open or close one, or use Visibility on the Home screen.");
+          } else if (/filter/.test(text)) {
+            const names = (V.viewFilters[d.active_view] || []).map((e) => V.filters.find((f) => f.filter_id === e.filter_id).name);
+            await tool("get_view_filters", { view_name: d.active_view }, JSON.stringify({ filters: names }));
+            await say(d.active_view + " has " + names.length + " filter(s): " + (names.join(", ") || "none") + ". Use Visibility > Filters to enable, hide, add or remove them.");
+          } else if (/\blinks?\b/.test(text)) {
+            await tool("get_revit_links", { view_name: d.active_view }, JSON.stringify({ links: V.links.map((l) => l.name) }));
+            await say("Links: " + V.links.map((l) => l.name + " (" + (l.loaded ? "loaded" : "unloaded") + ")").join("; ") + ".");
+          } else if (named && !/select|delete|comment|set /.test(text)) {
             await tool("activate_view", { view_name: named }, "Activated view '" + named + "'");
             d.active_view = named;
             await tool("get_revit_view", { view_name: named }, "", d.view_files[named]);
@@ -162,6 +187,41 @@
   }
 
   // ---- router ---------------------------------------------------------------------------
+  // ---- visibility state (worksets, filters, links, categories), shared by the API shim and the scripted assistant
+  function ensureVis(d) {
+    if (d.vis) return d.vis;
+
+    const model = ["Air Terminals", "Casework", "Ceilings", "Columns", "Curtain Panels", "Doors", "Ducts", "Electrical Fixtures", "Floors", "Furniture", "Generic Models", "Lighting Fixtures", "Mechanical Equipment", "Pipes", "Planting", "Plumbing Fixtures", "Railings", "Roofs", "Rooms", "RVT Links", "Site", "Stairs", "Structural Columns", "Structural Framing", "Topography", "Walls", "Windows"];
+    const anno = ["Area Tags", "Callouts", "Dimensions", "Door Tags", "Elevations", "Generic Annotations", "Grids", "Levels", "Lines", "Reference Planes", "Revision Clouds", "Room Tags", "Scope Boxes", "Sections", "Text Notes", "Wall Tags", "Window Tags"];
+    d.vis = {
+      worksets: [
+        { workset_id: 0, name: "Architecture", is_open: true, is_editable: true, owner: "bminick", is_active: true, visible_by_default: true },
+        { workset_id: 1, name: "Shared Levels and Grids", is_open: true, is_editable: false, owner: "jlee", is_active: false, visible_by_default: true },
+        { workset_id: 2, name: "Structure", is_open: true, is_editable: false, owner: null, is_active: false, visible_by_default: true },
+        { workset_id: 3, name: "MEP - Mechanical", is_open: false, is_editable: false, owner: null, is_active: false, visible_by_default: true },
+        { workset_id: 4, name: "Site & Landscape", is_open: true, is_editable: false, owner: "mkhan", is_active: false, visible_by_default: false },
+        { workset_id: 5, name: "Furniture & Equipment", is_open: true, is_editable: true, owner: null, is_active: false, visible_by_default: true }],
+      wsVis: {},
+      filters: [
+        { filter_id: 9001, name: "Fire Rated Walls", kind: "rule", line_color: "#D32F2F", fill_color: "#FFCDD2" },
+        { filter_id: 9002, name: "Existing Phase", kind: "rule", line_color: null, fill_color: null, halftone: true },
+        { filter_id: 9003, name: "Mechanical Ducts", kind: "rule", line_color: "#1E88E5", fill_color: null },
+        { filter_id: 9004, name: "Plumbing Fixtures", kind: "rule", line_color: "#43A047", fill_color: null },
+        { filter_id: 9005, name: "Clash Set 2024-11", kind: "selection", line_color: "#FB8C00", fill_color: "#FFE0B2" },
+        { filter_id: 9006, name: "Demolished", kind: "rule", line_color: "#757575", fill_color: null, halftone: true }],
+      viewFilters: { "Level 1": [{ filter_id: 9001, enabled: true, visible: true }, { filter_id: 9002, enabled: true, visible: false }, { filter_id: 9005, enabled: false, visible: true }], "Level 2": [{ filter_id: 9001, enabled: true, visible: true }], "Level 1 RCP": [{ filter_id: 9003, enabled: true, visible: true }] },
+      templated: ["Level 1 - Furniture"],
+      links: [
+        { link_id: 8101, type_id: 8001, name: "CLT101-STR.rvt", instance_name: "CLT101-STR.rvt : 1", loaded: true, status: "Loaded", nested: false, path: "BIM 360://CLT101/CLT101-STR.rvt" },
+        { link_id: 8102, type_id: 8002, name: "CLT101-MEP.rvt", instance_name: "CLT101-MEP.rvt : 1", loaded: true, status: "Loaded", nested: false, path: "BIM 360://CLT101/CLT101-MEP.rvt" },
+        { link_id: 8103, type_id: 8003, name: "SITE-SURVEY.rvt", instance_name: "SITE-SURVEY.rvt : 1", loaded: false, status: "Unloaded", nested: false, path: "C:\\Projects\\CLT101\\Links\\SITE-SURVEY.rvt" }],
+      hiddenLinks: {},
+      categories: model.map((n, i) => ({ category_id: -2000001 - i, name: n, kind: "model" })).concat(anno.map((n, i) => ({ category_id: -2000101 - i, name: n, kind: "annotation" }))),
+      hiddenCats: { "Level 1": [-2000001 - model.indexOf("Topography"), -2000101 - anno.indexOf("Reference Planes")] },
+    };
+    return d.vis;
+  }
+
   async function handle(method, path, query, body) {
     const d = await load();
     await sleep(120 + Math.random() * 180); // a little network latency
@@ -196,38 +256,7 @@
       d.active_view = name;
       return json({ status: "success", message: "Activated view '" + name + "'", view_name: name });
     }
-    // ---- visibility: worksets, filters, links, categories (in-memory) ----
-    if (!d.vis) {
-      const model = ["Air Terminals", "Casework", "Ceilings", "Columns", "Curtain Panels", "Doors", "Ducts", "Electrical Fixtures", "Floors", "Furniture", "Generic Models", "Lighting Fixtures", "Mechanical Equipment", "Pipes", "Planting", "Plumbing Fixtures", "Railings", "Roofs", "Rooms", "RVT Links", "Site", "Stairs", "Structural Columns", "Structural Framing", "Topography", "Walls", "Windows"];
-      const anno = ["Area Tags", "Callouts", "Dimensions", "Door Tags", "Elevations", "Generic Annotations", "Grids", "Levels", "Lines", "Reference Planes", "Revision Clouds", "Room Tags", "Scope Boxes", "Sections", "Text Notes", "Wall Tags", "Window Tags"];
-      d.vis = {
-        worksets: [
-          { workset_id: 0, name: "Architecture", is_open: true, is_editable: true, owner: "bminick", is_active: true, visible_by_default: true },
-          { workset_id: 1, name: "Shared Levels and Grids", is_open: true, is_editable: false, owner: "jlee", is_active: false, visible_by_default: true },
-          { workset_id: 2, name: "Structure", is_open: true, is_editable: false, owner: null, is_active: false, visible_by_default: true },
-          { workset_id: 3, name: "MEP - Mechanical", is_open: false, is_editable: false, owner: null, is_active: false, visible_by_default: true },
-          { workset_id: 4, name: "Site & Landscape", is_open: true, is_editable: false, owner: "mkhan", is_active: false, visible_by_default: false },
-          { workset_id: 5, name: "Furniture & Equipment", is_open: true, is_editable: true, owner: null, is_active: false, visible_by_default: true }],
-        wsVis: {},
-        filters: [
-          { filter_id: 9001, name: "Fire Rated Walls", kind: "rule", line_color: "#D32F2F", fill_color: "#FFCDD2" },
-          { filter_id: 9002, name: "Existing Phase", kind: "rule", line_color: null, fill_color: null, halftone: true },
-          { filter_id: 9003, name: "Mechanical Ducts", kind: "rule", line_color: "#1E88E5", fill_color: null },
-          { filter_id: 9004, name: "Plumbing Fixtures", kind: "rule", line_color: "#43A047", fill_color: null },
-          { filter_id: 9005, name: "Clash Set 2024-11", kind: "selection", line_color: "#FB8C00", fill_color: "#FFE0B2" },
-          { filter_id: 9006, name: "Demolished", kind: "rule", line_color: "#757575", fill_color: null, halftone: true }],
-        viewFilters: { "Level 1": [{ filter_id: 9001, enabled: true, visible: true }, { filter_id: 9002, enabled: true, visible: false }, { filter_id: 9005, enabled: false, visible: true }], "Level 2": [{ filter_id: 9001, enabled: true, visible: true }], "Level 1 RCP": [{ filter_id: 9003, enabled: true, visible: true }] },
-        templated: ["Level 1 - Furniture"],
-        links: [
-          { link_id: 8101, type_id: 8001, name: "CLT101-STR.rvt", instance_name: "CLT101-STR.rvt : 1", loaded: true, status: "Loaded", nested: false, path: "BIM 360://CLT101/CLT101-STR.rvt" },
-          { link_id: 8102, type_id: 8002, name: "CLT101-MEP.rvt", instance_name: "CLT101-MEP.rvt : 1", loaded: true, status: "Loaded", nested: false, path: "BIM 360://CLT101/CLT101-MEP.rvt" },
-          { link_id: 8103, type_id: 8003, name: "SITE-SURVEY.rvt", instance_name: "SITE-SURVEY.rvt : 1", loaded: false, status: "Unloaded", nested: false, path: "C:\\Projects\\CLT101\\Links\\SITE-SURVEY.rvt" }],
-        hiddenLinks: {},
-        categories: model.map((n, i) => ({ category_id: -2000001 - i, name: n, kind: "model" })).concat(anno.map((n, i) => ({ category_id: -2000101 - i, name: n, kind: "annotation" }))),
-        hiddenCats: { "Level 1": [-2000001 - model.indexOf("Topography"), -2000101 - anno.indexOf("Reference Planes")] },
-      };
-    }
-    const V = d.vis;
+    const V = ensureVis(d);
     const visView = () => { const n = (query && query.get("view_name")) || body.view_name || d.active_view; return allViews(d).includes(n) ? n : null; };
     const worksetsOut = (vn) => V.worksets.map((w) => { const setting = V.wsVis[vn + "|" + w.workset_id] || "default"; return Object.assign({}, w, { view_visibility: setting, visible_in_view: w.is_open && (setting === "visible" || (setting === "default" && w.visible_by_default)) }); });
     const filtersOut = (vn) => { const applied = (V.viewFilters[vn] || []).map((e) => Object.assign({}, V.filters.find((f) => f.filter_id === e.filter_id), e)); const ids = applied.map((a) => a.filter_id); return { status: "success", view_name: vn, view_id: 7001, filters: applied, available_filters: V.filters.filter((f) => !ids.includes(f.filter_id)).map((f) => ({ filter_id: f.filter_id, name: f.name, kind: f.kind })), locked_by_template: V.templated.includes(vn), overrides_allowed: !/Schedule/.test(vn) }; };
