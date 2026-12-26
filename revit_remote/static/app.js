@@ -39,8 +39,11 @@
 
   function toast(message, kind = "", { sticky = false } = {}) {
     const host = $("#toasts");
+    // Rapid taps (toggling several switches) must not pile up: keep the newest two.
+    const old = $$(".toast:not(.sticky)", host);
+    while (old.length > 1) old.shift().remove();
     const el = document.createElement("div");
-    el.className = "toast " + kind;
+    el.className = "toast " + kind + (sticky ? " sticky" : "");
     el.textContent = message;
     host.appendChild(el);
     const dismiss = () => el.remove();
@@ -303,6 +306,7 @@
       else if (action === "save") { const r = await api("/api/document/save", { method: "POST", body: {} }); toast(r.message || "Saved", "ok"); }
       else if (action === "sync") { confirmSheet("Synchronize with central?", "Relinquishes all and syncs with the comment “Synced from Spatial BIM Remote”.", "Sync now", async () => { const r = await api("/api/document/sync", { method: "POST", body: {} }); toast(r.message || "Synced", "ok"); }); }
       else if (action === "view") { if (state.currentView) openViewer(state.currentView.view_name); else toast("No active view", "bad"); }
+      else if (action === "visibility") { if (state.currentView) openVisibility(state.currentView.view_name); else toast("No active view", "bad"); }
     } catch (e) { toast(e.message, "bad"); }
   }));
   $("#btn-open-current").addEventListener("click", () => state.currentView && openViewer(state.currentView.view_name));
@@ -370,8 +374,9 @@
       if (!unwinding && pendingPush) { const n = pendingPush; pendingPush = null; pushOverlay(n); }
       return;
     }
-    if (overlayOpen.viewer()) hideViewer();
+    // Close only the topmost overlay: a sheet can sit on top of the viewer.
     if (overlayOpen.sheet()) hideSheet();
+    else if (overlayOpen.viewer()) hideViewer();
   });
   function showViewer() {
     $("#viewer").classList.remove("hidden");
@@ -451,6 +456,7 @@
     try { const r = await api("/api/views/activate", { method: "POST", body: { view_name: viewer.name } }); toast(r.message || "Activated", "ok"); const cv = await api("/api/views/current"); renderCurrentView(cv.view_info); state.elementsMeta = null; }
     catch (e) { toast(e.message, "bad"); }
   });
+  $("#viewer-visibility").addEventListener("click", () => openVisibility(viewer.name));
   $("#viewer-ask").addEventListener("click", () => { $("#viewer-close").click(); showScreen("chat"); $("#chat-text").value = `Looking at the view "${viewer.name}": `; $("#chat-text").focus(); });
 
   // ------------------------------------------------------------------ elements
@@ -561,6 +567,207 @@
     openSheet(`<h2>${esc(title)}</h2><p class="sub">${esc(text)}</p><div class="btn-row"><button class="btn secondary" id="cf-no">Cancel</button><button class="btn ${danger ? "danger" : ""}" id="cf-yes">${esc(label)}</button></div>`);
     $("#cf-no").addEventListener("click", closeSheet);
     $("#cf-yes").addEventListener("click", async () => { closeSheet(); try { await action(); } catch (e) { toast(e.message, "bad"); } });
+  }
+
+  // ------------------------------------------------------------------ visibility sheet
+  // Worksets, view filters, Revit links and categories for one view. Every
+  // mutation re-renders from the server's answer, so the sheet always shows
+  // what Revit actually did, and the viewer image is refreshed if it is open.
+  const VIS_TABS = [["worksets", "Worksets"], ["filters", "Filters"], ["links", "Links"], ["model", "Model"], ["annotation", "Annotation"]];
+  const vis = { view: null, tab: "worksets", search: "", data: {}, busy: false };
+
+  function visSwitch(on, attrs, label) {
+    return `<button type="button" class="switch ${on ? "on" : ""}" role="switch" aria-checked="${on ? "true" : "false"}" aria-label="${esc(label || "")}" ${attrs}><span class="knob"></span></button>`;
+  }
+  function visTri(value, attrs) {
+    return `<div class="tri" ${attrs}>` + [["visible", "Show"], ["hidden", "Hide"], ["default", "Auto"]].map(([v, l]) =>
+      `<button type="button" class="${value === v ? "active" : ""}" data-v="${v}">${l}</button>`).join("") + `</div>`;
+  }
+  function visSetBody(html) { $("#vis-body").innerHTML = html; }
+  function visNote(text) { return `<p class="sub vis-note">${esc(text)}</p>`; }
+
+  function openVisibility(viewName, tab) {
+    vis.view = viewName; vis.tab = tab || vis.tab || "worksets"; vis.search = ""; vis.data = {};
+    openSheet(`
+      <h2>Visibility</h2>
+      <div class="sub" id="vis-sub">${esc(viewName)}</div>
+      <div class="chips scroll-x" id="vis-tabs">${VIS_TABS.map(([k, l]) => `<button class="chip ${vis.tab === k ? "active" : ""}" data-vt="${k}">${l}</button>`).join("")}</div>
+      <div id="vis-body"><div class="skeleton"></div><div class="skeleton" style="width:60%"></div></div>
+    `);
+    $$("[data-vt]", $("#vis-tabs")).forEach((b) => b.addEventListener("click", () => {
+      vis.tab = b.dataset.vt; vis.search = "";
+      $$("[data-vt]", $("#vis-tabs")).forEach((x) => x.classList.toggle("active", x === b));
+      loadVisTab();
+    }));
+    loadVisTab();
+  }
+
+  function visEndpoint(tab) {
+    if (tab === "worksets") return "/api/worksets";
+    if (tab === "filters") return "/api/view/filters";
+    if (tab === "links") return "/api/links";
+    return "/api/view/categories";
+  }
+
+  async function loadVisTab() {
+    const tab = vis.tab, view = vis.view;
+    visSetBody(`<div class="skeleton"></div><div class="skeleton" style="width:60%"></div>`);
+    try {
+      const r = await api(visEndpoint(tab) + "?view_name=" + encodeURIComponent(view));
+      if (vis.tab !== tab || vis.view !== view) return;
+      vis.data[tab === "annotation" ? "model" : tab] = r;
+      if (tab === "model" || tab === "annotation") vis.data.categories = r;
+      renderVisTab();
+    } catch (e) { if (vis.tab === tab) visSetBody(`<p class="sub">${esc(e.message)}</p>`); }
+  }
+
+  function renderVisTab() {
+    const tab = vis.tab;
+    if (tab === "worksets") return renderWorksets(vis.data.worksets);
+    if (tab === "filters") return renderFilters(vis.data.filters);
+    if (tab === "links") return renderLinks(vis.data.links);
+    return renderCategories(vis.data.categories, tab);
+  }
+
+  async function visMutate(path, body, apply) {
+    if (vis.busy) return;
+    vis.busy = true; $("#vis-body").classList.add("busy");
+    try {
+      const r = await api(path, { method: "POST", body: Object.assign({ view_name: vis.view }, body) });
+      apply(r);
+      renderVisTab();
+      if (r.message) toast(r.message, "ok");
+      if (!$("#viewer").classList.contains("hidden") && viewer.name === vis.view) loadViewerImage();
+    } catch (e) { toast(e.message, "bad"); }
+    finally { vis.busy = false; const b = $("#vis-body"); if (b) b.classList.remove("busy"); }
+  }
+
+  // ---- worksets ----
+  function renderWorksets(d) {
+    if (!d) return;
+    if (d.workshared === false) return visSetBody(visNote(d.message || "This model is not workshared, so it has no worksets."));
+    const locked = !!d.locked_by_template;
+    const rows = (d.worksets || []).map((w) => {
+      const sub = [w.is_active ? "Active workset" : null, w.owner ? "Owned by " + w.owner : null, !w.is_open ? "Closed" : null].filter(Boolean).join(" · ");
+      return `<div class="vis-row ${w.is_open ? "" : "dim"}" data-ws="${w.workset_id}">
+        <div class="vis-main">
+          <div class="vis-name">${esc(w.name)}</div>
+          <div class="vis-sub">${esc(sub || "Open")}${w.is_open && !w.is_active ? ` · <button type="button" class="link-btn" data-ws-active="${w.workset_id}">Make active</button>` : ""}</div>
+        </div>
+        <div class="vis-ctl">
+          <label class="vis-lbl">Open ${visSwitch(w.is_open, `data-ws-open="${w.workset_id}" ${w.is_active ? "disabled title=\"The active workset stays open\"" : ""}`, "Open " + w.name)}</label>
+          <label class="vis-lbl">In view ${visTri(w.view_visibility || "default", `data-ws-vis="${w.workset_id}" ${locked || !w.is_open ? 'data-locked="1"' : ""}`)}</label>
+        </div>
+      </div>`;
+    }).join("");
+    visSetBody(`${locked ? visNote("Workset visibility in this view is controlled by its view template. Open/close still works.") : ""}
+      <div class="vis-list">${rows || visNote("No user worksets.")}</div>
+      <p class="sub vis-help">Open/closed applies to the whole model. Show/Hide/Auto applies to “${esc(vis.view)}” only; Auto follows the workset's global setting.</p>`);
+    $$("[data-ws-open]").forEach((b) => b.addEventListener("click", () => {
+      const id = Number(b.dataset.wsOpen), on = !b.classList.contains("on");
+      visMutate("/api/worksets/open", { workset_ids: [id], open: on }, (r) => { vis.data.worksets.worksets = r.worksets || vis.data.worksets.worksets; });
+    }));
+    $$("[data-ws-active]").forEach((b) => b.addEventListener("click", () => {
+      const id = Number(b.dataset.wsActive);
+      visMutate("/api/worksets/active", { workset_id: id }, () => { vis.data.worksets.worksets.forEach((w) => { w.is_active = w.workset_id === id; }); });
+    }));
+    $$("[data-ws-vis]").forEach((group) => $$("button", group).forEach((b) => b.addEventListener("click", () => {
+      if (group.dataset.locked) { toast(locked ? "Controlled by the view template" : "Open the workset first", "bad"); return; }
+      const id = Number(group.dataset.wsVis);
+      visMutate("/api/worksets/visibility", { workset_ids: [id], visibility: b.dataset.v }, (r) => { vis.data.worksets.worksets = r.worksets || vis.data.worksets.worksets; });
+    })));
+  }
+
+  // ---- view filters ----
+  function renderFilters(d) {
+    if (!d) return;
+    const locked = !!d.locked_by_template;
+    const swatch = (f) => f.line_color || f.fill_color ? `<span class="swatch" style="background:${esc(f.fill_color || "transparent")};border-color:${esc(f.line_color || "var(--line-strong)")}"></span>` : `<span class="swatch none"></span>`;
+    const rows = (d.filters || []).map((f) => `<div class="vis-row ${f.enabled ? "" : "dim"}">
+        <div class="vis-main">
+          <div class="vis-name">${swatch(f)}${esc(f.name)}</div>
+          <div class="vis-sub">${f.kind === "selection" ? "Selection filter" : "Rule-based"}${f.halftone ? " · halftone" : ""}${f.visible ? "" : " · elements hidden"}</div>
+        </div>
+        <div class="vis-ctl">
+          <label class="vis-lbl">Enable ${visSwitch(f.enabled, `data-f-enabled="${f.filter_id}" ${locked ? "disabled" : ""}`, "Enable " + f.name)}</label>
+          <label class="vis-lbl">Visible ${visSwitch(f.visible, `data-f-visible="${f.filter_id}" ${locked ? "disabled" : ""}`, "Show " + f.name)}</label>
+          <button type="button" class="icon-btn small" data-f-remove="${f.filter_id}" aria-label="Remove ${esc(f.name)} from view" ${locked ? "disabled" : ""}>✕</button>
+        </div>
+      </div>`).join("");
+    const avail = (d.available_filters || []);
+    visSetBody(`${locked ? visNote("Filters in this view are controlled by its view template. Edit the template in Revit to change them.") : ""}
+      ${d.overrides_allowed === false ? visNote("This view does not support graphic overrides.") : ""}
+      <div class="vis-list">${rows || visNote("No filters applied to this view.")}</div>
+      <h3>Add a filter</h3>
+      <div class="chip-grid">${avail.length ? avail.map((f) => `<button class="chip" data-f-add="${f.filter_id}" ${locked ? "disabled" : ""}>+ ${esc(f.name)}</button>`).join("") : `<span class="muted">Every filter in the model is already applied.</span>`}</div>
+      <p class="sub vis-help">Enable turns the filter's overrides on or off. Visible shows or hides the elements it matches. Changes apply to “${esc(vis.view)}” only.</p>`);
+    const apply = (r) => { vis.data.filters = r; };
+    $$("[data-f-enabled]").forEach((b) => b.addEventListener("click", () => visMutate("/api/view/filters/set", { filter_id: Number(b.dataset.fEnabled), enabled: !b.classList.contains("on") }, apply)));
+    $$("[data-f-visible]").forEach((b) => b.addEventListener("click", () => visMutate("/api/view/filters/set", { filter_id: Number(b.dataset.fVisible), visible: !b.classList.contains("on") }, apply)));
+    $$("[data-f-remove]").forEach((b) => b.addEventListener("click", () => visMutate("/api/view/filters/remove", { filter_id: Number(b.dataset.fRemove) }, apply)));
+    $$("[data-f-add]").forEach((b) => b.addEventListener("click", () => visMutate("/api/view/filters/add", { filter_id: Number(b.dataset.fAdd) }, apply)));
+  }
+
+  // ---- Revit links ----
+  function renderLinks(d) {
+    if (!d) return;
+    const locked = !!d.locked_by_template;
+    const rows = (d.links || []).map((l) => `<div class="vis-row ${l.loaded ? "" : "dim"}">
+        <div class="vis-main">
+          <div class="vis-name">${esc(l.name)}</div>
+          <div class="vis-sub">${esc(l.status || (l.loaded ? "Loaded" : "Unloaded"))}${l.nested ? " · nested" : ""}${l.path ? " · " + esc(l.path) : ""}</div>
+        </div>
+        <div class="vis-ctl">
+          <label class="vis-lbl">Loaded ${visSwitch(l.loaded, `data-l-load="${l.link_id}" ${l.nested ? "disabled" : ""}`, "Load " + l.name)}</label>
+          <label class="vis-lbl">In view ${visSwitch(!!l.visible_in_view, `data-l-vis="${l.link_id}" ${locked || !l.loaded ? "disabled" : ""}`, "Show " + l.name)}</label>
+        </div>
+      </div>`).join("");
+    visSetBody(`${locked ? visNote("Link visibility in this view is controlled by its view template. Load/unload still works.") : ""}
+      ${d.links_category_hidden ? visNote("The RVT Links category is hidden in this view; showing a link turns it back on.") : ""}
+      <div class="vis-list">${rows || visNote("This model has no Revit links.")}</div>
+      <p class="sub vis-help">Loaded applies to the whole model (like Manage Links). In view shows or hides the link in “${esc(vis.view)}” only.</p>`);
+    const apply = (r) => { vis.data.links.links = r.links || vis.data.links.links; };
+    $$("[data-l-load]").forEach((b) => b.addEventListener("click", () => {
+      const id = Number(b.dataset.lLoad), on = !b.classList.contains("on");
+      if (!on) { const name = (vis.data.links.links.find((l) => l.link_id === id) || {}).name || "this link"; confirmSheetInline(`Unload ${name}?`, "It disappears from every view until loaded again.", "Unload", () => visMutate("/api/links/load", { link_ids: [id], load: false }, apply)); return; }
+      visMutate("/api/links/load", { link_ids: [id], load: true }, apply);
+    }));
+    $$("[data-l-vis]").forEach((b) => b.addEventListener("click", () => visMutate("/api/links/visibility", { link_ids: [Number(b.dataset.lVis)], visible: !b.classList.contains("on") }, apply)));
+  }
+  // A confirmation that stays inside the visibility sheet (the sheet keeps its history entry).
+  function confirmSheetInline(title, text, label, action) {
+    const body = $("#vis-body");
+    const keep = body.innerHTML;
+    body.innerHTML = `<h3>${esc(title)}</h3><p class="sub">${esc(text)}</p><div class="btn-row"><button class="btn secondary" id="vcf-no">Cancel</button><button class="btn danger" id="vcf-yes">${esc(label)}</button></div>`;
+    $("#vcf-no").addEventListener("click", () => { body.innerHTML = keep; renderVisTab(); });
+    $("#vcf-yes").addEventListener("click", () => { body.innerHTML = keep; action(); });
+  }
+
+  // ---- categories ----
+  function renderCategories(d, kind) {
+    if (!d) return;
+    const locked = !!(d.locked_by_template && d.locked_by_template[kind]);
+    const all = d[kind] || [];
+    const q = norm(vis.search);
+    const list = all.filter((c) => !q || norm(c.name).includes(q));
+    const shown = all.filter((c) => !c.hidden).length;
+    const rows = list.map((c) => `<button type="button" class="vis-cat ${c.hidden ? "off" : ""}" data-cat="${c.category_id}" ${locked ? "disabled" : ""} role="switch" aria-checked="${c.hidden ? "false" : "true"}">
+        <span class="box">${c.hidden ? "" : "✓"}</span><span class="vis-name">${esc(c.name)}</span>${c.subcategories ? `<span class="muted">${c.subcategories} sub</span>` : ""}
+      </button>`).join("");
+    visSetBody(`${locked ? visNote((kind === "model" ? "Model" : "Annotation") + " categories in this view are controlled by its view template.") : ""}
+      <div class="search-row"><input type="search" id="vis-cat-search" placeholder="Search ${kind} categories…" value="${esc(vis.search)}" autocomplete="off"></div>
+      <div class="vis-bulk"><span class="muted">${shown} of ${all.length} visible${q ? ` · ${list.length} match` : ""}</span><span class="spacer"></span>
+        <button class="btn secondary small" id="vis-cat-show" ${locked || !list.length ? "disabled" : ""}>Show ${q ? "matches" : "all"}</button>
+        <button class="btn secondary small" id="vis-cat-hide" ${locked || !list.length ? "disabled" : ""}>Hide ${q ? "matches" : "all"}</button></div>
+      <div class="vis-list vis-cats">${rows || visNote("No categories match.")}</div>
+      <p class="sub vis-help">Same as the ${kind === "model" ? "Model" : "Annotation"} Categories tab of Visibility/Graphics, for “${esc(vis.view)}” only.</p>`);
+    const input = $("#vis-cat-search");
+    input.addEventListener("input", () => { vis.search = input.value; const pos = input.selectionStart; renderCategories(d, kind); const again = $("#vis-cat-search"); again.focus(); try { again.setSelectionRange(pos, pos); } catch (e) { /* ok */ } });
+    const apply = (r) => { vis.data.categories = r; };
+    $$("[data-cat]").forEach((b) => b.addEventListener("click", () => visMutate("/api/view/categories/visibility", { category_ids: [Number(b.dataset.cat)], visible: b.classList.contains("off") }, apply)));
+    const bulk = (visible) => visMutate("/api/view/categories/visibility", { category_ids: list.map((c) => c.category_id), visible }, apply);
+    $("#vis-cat-show").addEventListener("click", () => bulk(true));
+    $("#vis-cat-hide").addEventListener("click", () => bulk(false));
   }
 
   async function openElement(id) {

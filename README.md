@@ -94,6 +94,10 @@ They never conflict because they serve different roles, speak different protocol
 | `list_revit_installations` | ✅ Implemented | Launch & Document | Discover all Revit versions installed on the system |
 | `launch_revit` | ✅ Implemented | Launch & Document | Launch Revit, optionally with a file, and poll for readiness |
 | `open_document` | ✅ Implemented | Launch & Document | Open a file or a BIM 360 / ACC cloud model by GUID (supports detach, audit, closed worksets) |
+| `get_worksets` / `set_worksets_open` / `set_workset_visibility` / `set_active_workset` | ✅ Implemented | Visibility | Worksets: open/close, active workset, show/hide per view |
+| `get_view_filters` / `set_view_filter` / `add_view_filter` / `remove_view_filter` | ✅ Implemented | Visibility | View filters: enable, show/hide, apply or remove in a view |
+| `get_revit_links` / `set_revit_links_loaded` / `set_revit_link_visibility` | ✅ Implemented | Visibility | Revit links: load/unload, show/hide per view |
+| `get_view_categories` / `set_category_visibility` | ✅ Implemented | Visibility | Model and annotation categories on/off per view |
 | `get_document_info` | ✅ Implemented | Launch & Document | Describe the active document: cloud GUIDs, central path, workshared/detached flags |
 | `close_document` | ✅ Implemented | Launch & Document | Close the active document |
 | `save_document` | ✅ Implemented | Launch & Document | Save or Save As the active document |

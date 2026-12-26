@@ -169,6 +169,117 @@ def create_app(
             return _error("view_name or view_id is required")
         return JSONResponse(await bridge.post("/activate_view/", payload))
 
+    # ---- visibility: worksets, view filters, links --------------------------
+
+    def _view_ref(body: Dict[str, Any]) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        if body.get("view_name"):
+            out["view_name"] = str(body["view_name"])[:300]
+        elif body.get("view_id") is not None:
+            try:
+                out["view_id"] = int(body["view_id"])
+            except (TypeError, ValueError):
+                pass
+        return out
+
+    async def api_worksets(request: Request):
+        return JSONResponse(await bridge.post("/worksets/", _view_ref(request.query_params), timeout=60.0))
+
+    async def api_worksets_open(request: Request):
+        body = await _json_body(request)
+        ids = _int_list(body.get("workset_ids") if body.get("workset_ids") is not None else body.get("workset_id"))
+        if not ids:
+            return _error("workset_ids is required")
+        return JSONResponse(await bridge.post("/worksets/open/", {"workset_ids": ids, "open": bool(body.get("open", True))}, timeout=600.0))
+
+    async def api_worksets_visibility(request: Request):
+        body = await _json_body(request)
+        ids = _int_list(body.get("workset_ids") if body.get("workset_ids") is not None else body.get("workset_id"))
+        if not ids:
+            return _error("workset_ids is required")
+        visibility = body.get("visibility")
+        if isinstance(visibility, bool):
+            visibility = "visible" if visibility else "hidden"
+        if visibility not in ("visible", "hidden", "default"):
+            return _error("visibility must be visible, hidden or default")
+        payload: Dict[str, Any] = {"workset_ids": ids, "visibility": visibility}
+        payload.update(_view_ref(body))
+        return JSONResponse(await bridge.post("/worksets/visibility/", payload, timeout=120.0))
+
+    async def api_worksets_active(request: Request):
+        body = await _json_body(request)
+        ids = _int_list(body.get("workset_id"))
+        if not ids:
+            return _error("workset_id is required")
+        return JSONResponse(await bridge.post("/worksets/active/", {"workset_id": ids[0]}))
+
+    async def api_view_filters(request: Request):
+        return JSONResponse(await bridge.post("/view_filters/", _view_ref(request.query_params), timeout=60.0))
+
+    def _filter_payload(body: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        ids = _int_list(body.get("filter_id"))
+        if not ids:
+            return None
+        payload: Dict[str, Any] = {"filter_id": ids[0]}
+        payload.update(_view_ref(body))
+        return payload
+
+    async def api_view_filter_set(request: Request):
+        body = await _json_body(request)
+        payload = _filter_payload(body)
+        if payload is None:
+            return _error("filter_id is required")
+        if body.get("enabled") is None and body.get("visible") is None:
+            return _error("enabled or visible is required")
+        if body.get("enabled") is not None:
+            payload["enabled"] = bool(body["enabled"])
+        if body.get("visible") is not None:
+            payload["visible"] = bool(body["visible"])
+        return JSONResponse(await bridge.post("/view_filters/set/", payload, timeout=120.0))
+
+    async def api_view_filter_add(request: Request):
+        payload = _filter_payload(await _json_body(request))
+        if payload is None:
+            return _error("filter_id is required")
+        return JSONResponse(await bridge.post("/view_filters/add/", payload, timeout=120.0))
+
+    async def api_view_filter_remove(request: Request):
+        payload = _filter_payload(await _json_body(request))
+        if payload is None:
+            return _error("filter_id is required")
+        return JSONResponse(await bridge.post("/view_filters/remove/", payload, timeout=120.0))
+
+    async def api_links(request: Request):
+        return JSONResponse(await bridge.post("/links/", _view_ref(request.query_params), timeout=60.0))
+
+    async def api_links_load(request: Request):
+        body = await _json_body(request)
+        ids = _int_list(body.get("link_ids") if body.get("link_ids") is not None else body.get("link_id"))
+        if not ids:
+            return _error("link_ids is required")
+        return JSONResponse(await bridge.post("/links/load/", {"link_ids": ids, "load": bool(body.get("load", True))}, timeout=600.0))
+
+    async def api_links_visibility(request: Request):
+        body = await _json_body(request)
+        ids = _int_list(body.get("link_ids") if body.get("link_ids") is not None else body.get("link_id"))
+        if not ids:
+            return _error("link_ids is required")
+        payload: Dict[str, Any] = {"link_ids": ids, "visible": bool(body.get("visible", True))}
+        payload.update(_view_ref(body))
+        return JSONResponse(await bridge.post("/links/visibility/", payload, timeout=120.0))
+
+    async def api_view_categories(request: Request):
+        return JSONResponse(await bridge.post("/view_categories/", _view_ref(request.query_params), timeout=60.0))
+
+    async def api_view_categories_visibility(request: Request):
+        body = await _json_body(request)
+        ids = _int_list(body.get("category_ids") if body.get("category_ids") is not None else body.get("category_id"))
+        if not ids:
+            return _error("category_ids is required")
+        payload: Dict[str, Any] = {"category_ids": ids, "visible": bool(body.get("visible", True))}
+        payload.update(_view_ref(body))
+        return JSONResponse(await bridge.post("/view_categories/visibility/", payload, timeout=120.0))
+
     async def api_current_view_elements(request: Request):
         body = await _json_body(request)
         payload = {
@@ -387,6 +498,19 @@ def create_app(
         Route("/api/views/current/elements", api_current_view_elements, methods=["POST"]),
         Route("/api/views/image", api_view_image),
         Route("/api/views/activate", api_activate_view, methods=["POST"]),
+        Route("/api/worksets", api_worksets),
+        Route("/api/worksets/open", api_worksets_open, methods=["POST"]),
+        Route("/api/worksets/visibility", api_worksets_visibility, methods=["POST"]),
+        Route("/api/worksets/active", api_worksets_active, methods=["POST"]),
+        Route("/api/view/filters", api_view_filters),
+        Route("/api/view/filters/set", api_view_filter_set, methods=["POST"]),
+        Route("/api/view/filters/add", api_view_filter_add, methods=["POST"]),
+        Route("/api/view/filters/remove", api_view_filter_remove, methods=["POST"]),
+        Route("/api/view/categories", api_view_categories),
+        Route("/api/view/categories/visibility", api_view_categories_visibility, methods=["POST"]),
+        Route("/api/links", api_links),
+        Route("/api/links/load", api_links_load, methods=["POST"]),
+        Route("/api/links/visibility", api_links_visibility, methods=["POST"]),
         Route("/api/selection", api_selection),
         Route("/api/selection", api_select, methods=["POST"]),
         Route("/api/elements/parameter", api_set_parameter, methods=["POST"]),

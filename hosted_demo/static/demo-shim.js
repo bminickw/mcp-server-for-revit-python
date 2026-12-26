@@ -196,6 +196,99 @@
       d.active_view = name;
       return json({ status: "success", message: "Activated view '" + name + "'", view_name: name });
     }
+    // ---- visibility: worksets, filters, links, categories (in-memory) ----
+    if (!d.vis) {
+      const model = ["Air Terminals", "Casework", "Ceilings", "Columns", "Curtain Panels", "Doors", "Ducts", "Electrical Fixtures", "Floors", "Furniture", "Generic Models", "Lighting Fixtures", "Mechanical Equipment", "Pipes", "Planting", "Plumbing Fixtures", "Railings", "Roofs", "Rooms", "RVT Links", "Site", "Stairs", "Structural Columns", "Structural Framing", "Topography", "Walls", "Windows"];
+      const anno = ["Area Tags", "Callouts", "Dimensions", "Door Tags", "Elevations", "Generic Annotations", "Grids", "Levels", "Lines", "Reference Planes", "Revision Clouds", "Room Tags", "Scope Boxes", "Sections", "Text Notes", "Wall Tags", "Window Tags"];
+      d.vis = {
+        worksets: [
+          { workset_id: 0, name: "Architecture", is_open: true, is_editable: true, owner: "bminick", is_active: true, visible_by_default: true },
+          { workset_id: 1, name: "Shared Levels and Grids", is_open: true, is_editable: false, owner: "jlee", is_active: false, visible_by_default: true },
+          { workset_id: 2, name: "Structure", is_open: true, is_editable: false, owner: null, is_active: false, visible_by_default: true },
+          { workset_id: 3, name: "MEP - Mechanical", is_open: false, is_editable: false, owner: null, is_active: false, visible_by_default: true },
+          { workset_id: 4, name: "Site & Landscape", is_open: true, is_editable: false, owner: "mkhan", is_active: false, visible_by_default: false },
+          { workset_id: 5, name: "Furniture & Equipment", is_open: true, is_editable: true, owner: null, is_active: false, visible_by_default: true }],
+        wsVis: {},
+        filters: [
+          { filter_id: 9001, name: "Fire Rated Walls", kind: "rule", line_color: "#D32F2F", fill_color: "#FFCDD2" },
+          { filter_id: 9002, name: "Existing Phase", kind: "rule", line_color: null, fill_color: null, halftone: true },
+          { filter_id: 9003, name: "Mechanical Ducts", kind: "rule", line_color: "#1E88E5", fill_color: null },
+          { filter_id: 9004, name: "Plumbing Fixtures", kind: "rule", line_color: "#43A047", fill_color: null },
+          { filter_id: 9005, name: "Clash Set 2024-11", kind: "selection", line_color: "#FB8C00", fill_color: "#FFE0B2" },
+          { filter_id: 9006, name: "Demolished", kind: "rule", line_color: "#757575", fill_color: null, halftone: true }],
+        viewFilters: { "Level 1": [{ filter_id: 9001, enabled: true, visible: true }, { filter_id: 9002, enabled: true, visible: false }, { filter_id: 9005, enabled: false, visible: true }], "Level 2": [{ filter_id: 9001, enabled: true, visible: true }], "Level 1 RCP": [{ filter_id: 9003, enabled: true, visible: true }] },
+        templated: ["Level 1 - Furniture"],
+        links: [
+          { link_id: 8101, type_id: 8001, name: "CLT101-STR.rvt", instance_name: "CLT101-STR.rvt : 1", loaded: true, status: "Loaded", nested: false, path: "BIM 360://CLT101/CLT101-STR.rvt" },
+          { link_id: 8102, type_id: 8002, name: "CLT101-MEP.rvt", instance_name: "CLT101-MEP.rvt : 1", loaded: true, status: "Loaded", nested: false, path: "BIM 360://CLT101/CLT101-MEP.rvt" },
+          { link_id: 8103, type_id: 8003, name: "SITE-SURVEY.rvt", instance_name: "SITE-SURVEY.rvt : 1", loaded: false, status: "Unloaded", nested: false, path: "C:\\Projects\\CLT101\\Links\\SITE-SURVEY.rvt" }],
+        hiddenLinks: {},
+        categories: model.map((n, i) => ({ category_id: -2000001 - i, name: n, kind: "model" })).concat(anno.map((n, i) => ({ category_id: -2000101 - i, name: n, kind: "annotation" }))),
+        hiddenCats: { "Level 1": [-2000001 - model.indexOf("Topography"), -2000101 - anno.indexOf("Reference Planes")] },
+      };
+    }
+    const V = d.vis;
+    const visView = () => { const n = (query && query.get("view_name")) || body.view_name || d.active_view; return allViews(d).includes(n) ? n : null; };
+    const worksetsOut = (vn) => V.worksets.map((w) => { const setting = V.wsVis[vn + "|" + w.workset_id] || "default"; return Object.assign({}, w, { view_visibility: setting, visible_in_view: w.is_open && (setting === "visible" || (setting === "default" && w.visible_by_default)) }); });
+    const filtersOut = (vn) => { const applied = (V.viewFilters[vn] || []).map((e) => Object.assign({}, V.filters.find((f) => f.filter_id === e.filter_id), e)); const ids = applied.map((a) => a.filter_id); return { status: "success", view_name: vn, view_id: 7001, filters: applied, available_filters: V.filters.filter((f) => !ids.includes(f.filter_id)).map((f) => ({ filter_id: f.filter_id, name: f.name, kind: f.kind })), locked_by_template: V.templated.includes(vn), overrides_allowed: !/Schedule/.test(vn) }; };
+    const linksOut = (vn) => V.links.map((l) => Object.assign({}, l, { hidden_in_view: (V.hiddenLinks[vn] || []).includes(l.link_id), visible_in_view: l.loaded && !(V.hiddenLinks[vn] || []).includes(l.link_id) }));
+    const catsOut = (vn) => { const hidden = V.hiddenCats[vn] || []; const rows = V.categories.map((c) => Object.assign({}, c, { hidden: hidden.includes(c.category_id) })); const locked = V.templated.includes(vn); return { status: "success", view_name: vn, view_id: 7001, model: rows.filter((c) => c.kind === "model"), annotation: rows.filter((c) => c.kind === "annotation"), analytical: [], locked_by_template: { model: locked, annotation: locked, analytical: locked } }; };
+    const templLock = (vn, what) => revitError(what + " in '" + vn + "' are controlled by its view template. Edit the template or detach it first.", { error: "template" }, 502);
+    if (path.startsWith("/api/worksets") || path.startsWith("/api/view/filters") || path.startsWith("/api/links") || path.startsWith("/api/view/categories")) {
+      const vn = visView();
+      if (!vn) return revitError("View not found", { error: "View not found" }, 502);
+      if (path === "/api/worksets") return json({ status: "success", workshared: true, worksets: worksetsOut(vn), count: V.worksets.length, view_name: vn, view_id: 7001, locked_by_template: V.templated.includes(vn) });
+      if (path === "/api/worksets/open") {
+        const ids = (body.workset_ids || []).map(Number); const open = body.open !== false;
+        for (const w of V.worksets) if (ids.includes(w.workset_id)) { if (!open && w.is_active) return revitError("The active workset '" + w.name + "' cannot be closed. Make another workset active first.", { error: "active" }, 502); w.is_open = open; }
+        return json({ status: "success", message: (open ? "Opened " : "Closed ") + ids.length + " workset(s)", open, worksets: worksetsOut(vn) });
+      }
+      if (path === "/api/worksets/visibility") {
+        if (V.templated.includes(vn)) return templLock(vn, "Workset visibility");
+        for (const id of (body.workset_ids || []).map(Number)) V.wsVis[vn + "|" + id] = body.visibility;
+        return json({ status: "success", message: "Set " + (body.workset_ids || []).length + " workset(s) to " + body.visibility + " in '" + vn + "'", visibility: body.visibility, worksets: worksetsOut(vn) });
+      }
+      if (path === "/api/worksets/active") {
+        const t = V.worksets.find((w) => w.workset_id === Number(body.workset_id));
+        if (!t || !t.is_open) return revitError("Only an open workset can be made active", { error: "closed" }, 502);
+        V.worksets.forEach((w) => { w.is_active = w === t; });
+        return json({ status: "success", message: "Active workset is now '" + t.name + "'", workset_id: t.workset_id });
+      }
+      if (path === "/api/view/filters") return json(filtersOut(vn));
+      if (path.startsWith("/api/view/filters/")) {
+        if (V.templated.includes(vn)) return templLock(vn, "Filters");
+        const fid = Number(body.filter_id); const f = V.filters.find((x) => x.filter_id === fid);
+        if (!f) return revitError("Filter not found", { error: "404" }, 502);
+        const applied = V.viewFilters[vn] = V.viewFilters[vn] || [];
+        let entry = applied.find((a) => a.filter_id === fid); let message;
+        if (path.endsWith("/remove")) { if (entry) applied.splice(applied.indexOf(entry), 1); message = "Removed filter '" + f.name + "'"; }
+        else {
+          if (!entry) { entry = { filter_id: fid, enabled: true, visible: true }; applied.push(entry); }
+          if (path.endsWith("/add")) message = "Added filter '" + f.name + "'";
+          else { const ch = []; if (body.enabled != null) { entry.enabled = !!body.enabled; ch.push(entry.enabled ? "enabled" : "disabled"); } if (body.visible != null) { entry.visible = !!body.visible; ch.push(entry.visible ? "visible" : "hidden"); } message = "Filter '" + f.name + "' " + (ch.join(" and ") || "unchanged"); }
+        }
+        return json(Object.assign(filtersOut(vn), { message }));
+      }
+      if (path === "/api/links") return json({ status: "success", links: linksOut(vn), count: V.links.length, view_name: vn, view_id: 7001, links_category_hidden: false, locked_by_template: V.templated.includes(vn) });
+      if (path === "/api/links/load") {
+        const ids = (body.link_ids || []).map(Number); const load = body.load !== false; const done = [];
+        for (const l of V.links) if (ids.includes(l.link_id) || ids.includes(l.type_id)) { l.loaded = load; l.status = load ? "Loaded" : "Unloaded"; done.push({ link_id: l.link_id, name: l.name, result: l.status }); }
+        return json({ status: "success", message: (load ? "Loaded " : "Unloaded ") + done.length + " link(s)", load, results: done, errors: [], links: linksOut(vn) });
+      }
+      if (path === "/api/links/visibility") {
+        if (V.templated.includes(vn)) return templLock(vn, "Link visibility");
+        const ids = (body.link_ids || []).map(Number); const hidden = new Set(V.hiddenLinks[vn] || []);
+        ids.forEach((id) => body.visible === false ? hidden.add(id) : hidden.delete(id)); V.hiddenLinks[vn] = [...hidden];
+        return json({ status: "success", message: (body.visible === false ? "Hid " : "Showed ") + ids.length + " link(s) in '" + vn + "'", visible: body.visible !== false, links: linksOut(vn) });
+      }
+      if (path === "/api/view/categories") return json(catsOut(vn));
+      if (path === "/api/view/categories/visibility") {
+        if (V.templated.includes(vn)) return templLock(vn, "Model categories");
+        const ids = (body.category_ids || []).map(Number); const hidden = new Set(V.hiddenCats[vn] || []);
+        ids.forEach((id) => body.visible === false ? hidden.add(id) : hidden.delete(id)); V.hiddenCats[vn] = [...hidden];
+        return json(Object.assign(catsOut(vn), { message: (body.visible === false ? "Hid " : "Showed ") + ids.length + (ids.length === 1 ? " category" : " categories") + " in '" + vn + "'", errors: [] }));
+      }
+    }
     if (path === "/api/selection" && method === "GET") {
       const els = live(d).filter((e) => d.selection.includes(e.element_id)).map((e) => ({ element_id: e.element_id, name: e.name, category: e.category, type_name: e.type_name, level: e.level }));
       return json({ status: "success", count: els.length, elements: els });

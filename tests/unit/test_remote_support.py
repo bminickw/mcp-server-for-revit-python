@@ -249,3 +249,81 @@ class TestDemoLargeModel:
         assert sum(r["category_counts"].values()) == 20000
         r = state.selection_response({"limit": 800, "category": "Doors", "search": "desk"})
         assert r["matched_elements"] == 0 and r["elements"] == []
+
+
+class TestDemoVisibility:
+    def _state(self):
+        from revit_remote import demo
+        return demo.DemoState()
+
+    def test_worksets_follow_view_setting(self):
+        state = self._state()
+        state.workset_view_visibility[("Level 1", 4)] = "visible"
+        rows = {w["workset_id"]: w for w in state.worksets_response("Level 1")["worksets"]}
+        assert rows[4]["visible_in_view"] is True          # hidden by default, shown in this view
+        assert rows[3]["visible_in_view"] is False         # closed workset is never visible
+        assert state.worksets_response("Level 2")["worksets"][0]["view_visibility"] == "default"
+
+    def test_filters_split_applied_and_available(self):
+        state = self._state()
+        r = state.filters_response("Level 1")
+        applied = {f["filter_id"] for f in r["filters"]}
+        available = {f["filter_id"] for f in r["available_filters"]}
+        assert applied and not (applied & available)
+        assert applied | available == {f["filter_id"] for f in state.filters}
+        assert state.filters_response("Level 1 - Furniture")["locked_by_template"] is True
+
+    def test_links_and_categories_per_view(self):
+        state = self._state()
+        state.hidden_links["Level 1"] = {8102}
+        links = {l["link_id"]: l for l in state.links_response("Level 1")["links"]}
+        assert links[8102]["visible_in_view"] is False and links[8101]["visible_in_view"] is True
+        assert links[8103]["visible_in_view"] is False  # unloaded
+        cats = state.categories_response("Level 1")
+        assert any(c["hidden"] for c in cats["model"]) and any(c["hidden"] for c in cats["annotation"])
+        assert all(c["hidden"] is False for c in state.categories_response("Level 2")["model"])
+
+    def test_view_for_resolves_ids_and_names(self):
+        state = self._state()
+        assert state.view_for({}) == state.active_view
+        assert state.view_for({"view_name": "Level 2"}) == "Level 2"
+        assert state.view_for({"view_id": 7001}) == "Level 0 - Garage"
+        assert state.view_for({"view_name": "Nope"}) is None
+
+
+class TestVisibilityTools:
+    """The MCP tools post the right payloads to the Revit routes."""
+
+    @pytest.fixture(autouse=True)
+    def _tools(self):
+        from unittest.mock import AsyncMock
+        from tools.visibility_tools import register_visibility_tools
+        self.post = AsyncMock(return_value={"status": "success"})
+        registry = {}
+
+        class FakeMCP:
+            def tool(self_inner):
+                def deco(fn):
+                    registry[fn.__name__] = fn
+                    return fn
+                return deco
+
+        register_visibility_tools(FakeMCP(), AsyncMock(), self.post)
+        self.tools = registry
+
+    async def test_tool_names(self):
+        assert {"get_worksets", "set_worksets_open", "set_workset_visibility", "set_active_workset", "get_view_filters",
+                "set_view_filter", "add_view_filter", "remove_view_filter", "get_revit_links", "set_revit_links_loaded",
+                "set_revit_link_visibility", "get_view_categories", "set_category_visibility"} <= set(self.tools)
+
+    async def test_payloads(self):
+        await self.tools["set_workset_visibility"]([1, 2], visibility="hidden", view_name="L1", ctx=None)
+        self.post.assert_called_with("/worksets/visibility/", {"workset_ids": [1, 2], "visibility": "hidden", "view_name": "L1"}, None)
+        await self.tools["set_view_filter"](9, enabled=False, ctx=None)
+        self.post.assert_called_with("/view_filters/set/", {"filter_id": 9, "enabled": False}, None)
+        await self.tools["set_revit_links_loaded"]([8101], load=False, ctx=None)
+        self.post.assert_called_with("/links/load/", {"link_ids": [8101], "load": False}, None)
+        await self.tools["set_category_visibility"]([-2000011], visible=False, view_name="L1", ctx=None)
+        self.post.assert_called_with("/view_categories/visibility/", {"category_ids": [-2000011], "visible": False, "view_name": "L1"}, None)
+        await self.tools["get_worksets"](ctx=None)
+        self.post.assert_called_with("/worksets/", {}, None)

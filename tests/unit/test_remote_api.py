@@ -346,3 +346,58 @@ class TestGuidValidation:
         assert res.status_code == 400
         assert "valid GUID" in res.json()["error"]
         assert not [c for c in calls if c[0] == "POST" and c[1] == "/open_document/"]
+
+
+# ---- visibility: worksets, filters, links, categories -----------------------
+
+class TestVisibility:
+    def test_worksets_pass_view_name(self, client, calls):
+        assert client.get("/api/worksets?view_name=Level%201", headers=auth()).status_code == 200
+        assert ("POST", "/worksets/", {"view_name": "Level 1"}) in calls
+
+    def test_worksets_open_coerces_ids(self, client, calls):
+        res = client.post("/api/worksets/open", json={"workset_ids": "1, 2", "open": False}, headers=auth())
+        assert res.status_code == 200
+        assert ("POST", "/worksets/open/", {"workset_ids": [1, 2], "open": False}) in calls
+
+    def test_worksets_open_requires_ids(self, client):
+        assert client.post("/api/worksets/open", json={}, headers=auth()).status_code == 400
+
+    def test_workset_visibility_validates_value(self, client, calls):
+        assert client.post("/api/worksets/visibility", json={"workset_ids": [1], "visibility": "sometimes"}, headers=auth()).status_code == 400
+        assert client.post("/api/worksets/visibility", json={"workset_ids": [1], "visibility": False, "view_name": "L1"}, headers=auth()).status_code == 200
+        assert ("POST", "/worksets/visibility/", {"workset_ids": [1], "visibility": "hidden", "view_name": "L1"}) in calls
+
+    def test_active_workset(self, client, calls):
+        assert client.post("/api/worksets/active", json={"workset_id": "4"}, headers=auth()).status_code == 200
+        assert ("POST", "/worksets/active/", {"workset_id": 4}) in calls
+        assert client.post("/api/worksets/active", json={}, headers=auth()).status_code == 400
+
+    def test_view_filters_set_requires_a_change(self, client, calls):
+        assert client.post("/api/view/filters/set", json={"filter_id": 9}, headers=auth()).status_code == 400
+        assert client.post("/api/view/filters/set", json={"filter_id": 9, "enabled": 0, "view_id": 7}, headers=auth()).status_code == 200
+        assert ("POST", "/view_filters/set/", {"filter_id": 9, "view_id": 7, "enabled": False}) in calls
+
+    def test_view_filters_add_remove(self, client, calls):
+        assert client.post("/api/view/filters/add", json={"filter_id": 9, "view_name": "L1"}, headers=auth()).status_code == 200
+        assert client.post("/api/view/filters/remove", json={"filter_id": "9"}, headers=auth()).status_code == 200
+        assert ("POST", "/view_filters/add/", {"filter_id": 9, "view_name": "L1"}) in calls
+        assert ("POST", "/view_filters/remove/", {"filter_id": 9}) in calls
+        assert client.post("/api/view/filters/remove", json={}, headers=auth()).status_code == 400
+
+    def test_links(self, client, calls):
+        assert client.get("/api/links", headers=auth()).status_code == 200
+        assert ("POST", "/links/", {}) in calls
+        assert client.post("/api/links/load", json={"link_ids": [8101], "load": False}, headers=auth()).status_code == 200
+        assert ("POST", "/links/load/", {"link_ids": [8101], "load": False}) in calls
+        assert client.post("/api/links/visibility", json={"link_id": 8101, "visible": False, "view_name": "L1"}, headers=auth()).status_code == 200
+        assert ("POST", "/links/visibility/", {"link_ids": [8101], "visible": False, "view_name": "L1"}) in calls
+        assert client.post("/api/links/load", json={}, headers=auth()).status_code == 400
+
+    def test_categories_accept_negative_builtin_ids(self, client, calls):
+        assert client.get("/api/view/categories?view_name=L1", headers=auth()).status_code == 200
+        assert ("POST", "/view_categories/", {"view_name": "L1"}) in calls
+        res = client.post("/api/view/categories/visibility", json={"category_ids": [-2000011, "-2000023"], "visible": False}, headers=auth())
+        assert res.status_code == 200
+        assert ("POST", "/view_categories/visibility/", {"category_ids": [-2000011, -2000023], "visible": False}) in calls
+        assert client.post("/api/view/categories/visibility", json={"category_ids": []}, headers=auth()).status_code == 400

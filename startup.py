@@ -49,6 +49,10 @@ def register_routes():
 
         register_element_routes(api)
 
+        from revit_mcp.visibility import register_visibility_routes
+
+        register_visibility_routes(api)
+
         logger.info("All MCP routes registered successfully")
 
     except Exception as e:

@@ -256,6 +256,50 @@ class DemoState:
                       "model_guid": "9e8d7c6b-0000-4000-8000-00000000de10"}
         self.file_path = ""
         self.central_path = None
+        # worksets: model-wide open state + per-view visibility setting
+        self.worksets = [
+            {"workset_id": 0, "name": "Architecture", "is_open": True, "is_editable": True, "owner": "bminick", "is_active": True, "visible_by_default": True},
+            {"workset_id": 1, "name": "Shared Levels and Grids", "is_open": True, "is_editable": False, "owner": "jlee", "is_active": False, "visible_by_default": True},
+            {"workset_id": 2, "name": "Structure", "is_open": True, "is_editable": False, "owner": None, "is_active": False, "visible_by_default": True},
+            {"workset_id": 3, "name": "MEP - Mechanical", "is_open": False, "is_editable": False, "owner": None, "is_active": False, "visible_by_default": True},
+            {"workset_id": 4, "name": "Site & Landscape", "is_open": True, "is_editable": False, "owner": "mkhan", "is_active": False, "visible_by_default": False},
+            {"workset_id": 5, "name": "Furniture & Equipment", "is_open": True, "is_editable": True, "owner": None, "is_active": False, "visible_by_default": True},
+        ]
+        self.workset_view_visibility = {}  # (view_name, workset_id) -> visible|hidden|default
+        self.filters = [
+            {"filter_id": 9001, "name": "Fire Rated Walls", "kind": "rule", "line_color": "#D32F2F", "fill_color": "#FFCDD2"},
+            {"filter_id": 9002, "name": "Existing Phase", "kind": "rule", "line_color": None, "fill_color": None, "halftone": True},
+            {"filter_id": 9003, "name": "Mechanical Ducts", "kind": "rule", "line_color": "#1E88E5", "fill_color": None},
+            {"filter_id": 9004, "name": "Plumbing Fixtures", "kind": "rule", "line_color": "#43A047", "fill_color": None},
+            {"filter_id": 9005, "name": "Clash Set 2024-11", "kind": "selection", "line_color": "#FB8C00", "fill_color": "#FFE0B2"},
+            {"filter_id": 9006, "name": "Demolished", "kind": "rule", "line_color": "#757575", "fill_color": None, "halftone": True},
+        ]
+        # view -> list of {filter_id, enabled, visible}
+        self.view_filters = {
+            "Level 1": [{"filter_id": 9001, "enabled": True, "visible": True}, {"filter_id": 9002, "enabled": True, "visible": False}, {"filter_id": 9005, "enabled": False, "visible": True}],
+            "Level 2": [{"filter_id": 9001, "enabled": True, "visible": True}],
+            "Level 1 RCP": [{"filter_id": 9003, "enabled": True, "visible": True}],
+        }
+        self.templated_views = {"Level 1 - Furniture"}
+        self.links = [
+            {"link_id": 8101, "type_id": 8001, "name": "CLT101-STR.rvt", "instance_name": "CLT101-STR.rvt : 1", "loaded": True, "status": "Loaded", "nested": False, "path": "BIM 360://CLT101/CLT101-STR.rvt"},
+            {"link_id": 8102, "type_id": 8002, "name": "CLT101-MEP.rvt", "instance_name": "CLT101-MEP.rvt : 1", "loaded": True, "status": "Loaded", "nested": False, "path": "BIM 360://CLT101/CLT101-MEP.rvt"},
+            {"link_id": 8103, "type_id": 8003, "name": "SITE-SURVEY.rvt", "instance_name": "SITE-SURVEY.rvt : 1", "loaded": False, "status": "Unloaded", "nested": False, "path": "C:\\Projects\\CLT101\\Links\\SITE-SURVEY.rvt"},
+        ]
+        self.hidden_links = {}  # view_name -> set(link_id)
+        model_cats = ["Air Terminals", "Casework", "Ceilings", "Columns", "Curtain Panels", "Curtain Wall Mullions", "Doors", "Ducts",
+                      "Duct Fittings", "Electrical Equipment", "Electrical Fixtures", "Entourage", "Floors", "Furniture", "Furniture Systems",
+                      "Generic Models", "Lighting Fixtures", "Mass", "Mechanical Equipment", "Parking", "Pipes", "Pipe Fittings", "Planting",
+                      "Plumbing Fixtures", "Railings", "Ramps", "Roofs", "Rooms", "RVT Links", "Site", "Specialty Equipment", "Stairs",
+                      "Structural Beam Systems", "Structural Columns", "Structural Foundations", "Structural Framing", "Topography", "Walls", "Windows"]
+        anno_cats = ["Area Tags", "Callouts", "Color Fill Legends", "Detail Items", "Dimensions", "Door Tags", "Elevations", "Generic Annotations",
+                     "Grids", "Keynote Tags", "Levels", "Lines", "Matchline", "Reference Planes", "Revision Clouds", "Room Tags", "Scope Boxes",
+                     "Section Boxes", "Sections", "Spot Elevations", "Text Notes", "Title Blocks", "View Titles", "Wall Tags", "Window Tags"]
+        self.categories = (
+            [{"category_id": -2000000 - i, "name": n, "kind": "model"} for i, n in enumerate(model_cats, 1)]
+            + [{"category_id": -2000100 - i, "name": n, "kind": "annotation"} for i, n in enumerate(anno_cats, 1)]
+        )
+        self.hidden_categories = {"Level 1": {-2000000 - (model_cats.index("Topography") + 1), -2000100 - (anno_cats.index("Reference Planes") + 1)}}
 
     def find(self, element_id):
         try:
@@ -275,6 +319,66 @@ class DemoState:
 
     def summary(self, e):
         return {k: e[k] for k in ("element_id", "name", "category", "type_name", "level")}
+
+    # ---- visibility -------------------------------------------------------
+    def view_for(self, data):
+        """View named in a request, or the active view; None when unknown."""
+        name = data.get("view_name")
+        if data.get("view_id") is not None and not name:
+            try:
+                idx = int(data["view_id"]) - 7001
+                names = [n for group in VIEWS.values() for n in group]
+                name = names[idx] if 0 <= idx < len(names) else None
+            except (TypeError, ValueError):
+                name = None
+        if not name:
+            name = self.active_view
+        return name if name in [n for group in VIEWS.values() for n in group] else None
+
+    def worksets_response(self, view_name):
+        rows = []
+        for ws in self.worksets:
+            row = dict(ws)
+            setting = self.workset_view_visibility.get((view_name, ws["workset_id"]), "default")
+            row["view_visibility"] = setting
+            row["visible_in_view"] = ws["is_open"] and (setting == "visible" or (setting == "default" and ws["visible_by_default"]))
+            rows.append(row)
+        return {"status": "success", "workshared": True, "worksets": rows, "count": len(rows), "view_name": view_name,
+                "view_id": 7001, "locked_by_template": view_name in self.templated_views}
+
+    def filters_response(self, view_name):
+        applied = []
+        by_id = {f["filter_id"]: f for f in self.filters}
+        for entry in self.view_filters.get(view_name, []):
+            row = dict(by_id[entry["filter_id"]])
+            row.update(entry)
+            applied.append(row)
+        applied_ids = {a["filter_id"] for a in applied}
+        available = [{"filter_id": f["filter_id"], "name": f["name"], "kind": f["kind"]} for f in self.filters if f["filter_id"] not in applied_ids]
+        return {"status": "success", "view_name": view_name, "view_id": 7001, "filters": applied, "available_filters": available,
+                "locked_by_template": view_name in self.templated_views, "overrides_allowed": "Schedule" not in view_name}
+
+    def links_response(self, view_name):
+        hidden = self.hidden_links.get(view_name, set())
+        rows = []
+        for link in self.links:
+            row = dict(link)
+            row["hidden_in_view"] = link["link_id"] in hidden
+            row["visible_in_view"] = link["loaded"] and link["link_id"] not in hidden
+            rows.append(row)
+        return {"status": "success", "links": rows, "count": len(rows), "view_name": view_name, "view_id": 7001,
+                "links_category_hidden": False, "locked_by_template": view_name in self.templated_views}
+
+    def categories_response(self, view_name):
+        hidden = self.hidden_categories.get(view_name, set())
+        groups = {"model": [], "annotation": [], "analytical": []}
+        for cat in self.categories:
+            row = dict(cat)
+            row["hidden"] = cat["category_id"] in hidden
+            groups[cat["kind"]].append(row)
+        locked = view_name in self.templated_views
+        return {"status": "success", "view_name": view_name, "view_id": 7001, "model": groups["model"], "annotation": groups["annotation"],
+                "analytical": [], "locked_by_template": {"model": locked, "annotation": locked, "analytical": locked}}
 
     def selection_response(self, data):
         limit = int(data.get("limit", 5000) or 5000)
@@ -409,6 +513,14 @@ class DemoHandler(BaseHTTPRequestHandler):
             if not e:
                 return self._send({"error": "Element not found"}, 404)
             return self._send(STATE.info(e))
+        if path == "/worksets/":
+            return self._send(STATE.worksets_response(STATE.active_view))
+        if path == "/view_filters/":
+            return self._send(STATE.filters_response(STATE.active_view))
+        if path == "/links/":
+            return self._send(STATE.links_response(STATE.active_view))
+        if path == "/view_categories/":
+            return self._send(STATE.categories_response(STATE.active_view))
         if path == "/list_family_categories/":
             cats = {}
             for e in STATE.elements:
@@ -446,6 +558,142 @@ class DemoHandler(BaseHTTPRequestHandler):
                                "category_counts": counts})
         if path == "/selected_elements/":
             return self._send(STATE.selection_response(data))
+        if path in ("/worksets/", "/view_filters/", "/links/", "/view_categories/"):
+            view_name = STATE.view_for(data)
+            if view_name is None:
+                return self._send({"error": "View not found"}, 404)
+            if path == "/worksets/":
+                return self._send(STATE.worksets_response(view_name))
+            if path == "/view_filters/":
+                return self._send(STATE.filters_response(view_name))
+            if path == "/view_categories/":
+                return self._send(STATE.categories_response(view_name))
+            return self._send(STATE.links_response(view_name))
+        if path == "/view_categories/visibility/":
+            view_name = STATE.view_for(data)
+            if view_name is None:
+                return self._send({"error": "View not found"}, 404)
+            if view_name in STATE.templated_views:
+                return self._send({"error": "Model categories in '{}' are controlled by its view template".format(view_name)}, 409)
+            ids = {int(i) for i in data.get("category_ids", [])} & {c["category_id"] for c in STATE.categories}
+            if not ids:
+                return self._send({"error": "category_ids is required"}, 400)
+            hidden = STATE.hidden_categories.setdefault(view_name, set())
+            visible = bool(data.get("visible", True))
+            if visible:
+                hidden -= ids
+            else:
+                hidden |= ids
+            result = STATE.categories_response(view_name)
+            result["message"] = "{} {} categor{} in '{}'".format("Showed" if visible else "Hid", len(ids), "y" if len(ids) == 1 else "ies", view_name)
+            result["errors"] = []
+            return self._send(result)
+        if path == "/worksets/open/":
+            ids = {int(i) for i in data.get("workset_ids", [])}
+            if not ids:
+                return self._send({"error": "workset_ids is required"}, 400)
+            open_them = bool(data.get("open", True))
+            touched = 0
+            for ws in STATE.worksets:
+                if ws["workset_id"] in ids:
+                    if not open_them and ws["is_active"]:
+                        return self._send({"error": "The active workset '{}' cannot be closed. Make another workset active first.".format(ws["name"])}, 400)
+                    ws["is_open"] = open_them
+                    touched += 1
+            return self._send({"status": "success", "message": "{} {} workset(s)".format("Opened" if open_them else "Closed", touched),
+                               "open": open_them, "worksets": STATE.worksets_response(STATE.active_view)["worksets"]})
+        if path == "/worksets/visibility/":
+            view_name = STATE.view_for(data)
+            if view_name is None:
+                return self._send({"error": "View not found"}, 404)
+            if view_name in STATE.templated_views:
+                return self._send({"error": "Workset visibility in '{}' is controlled by its view template. Edit the template or detach it first.".format(view_name)}, 409)
+            wanted = data.get("visibility")
+            if wanted not in ("visible", "hidden", "default"):
+                return self._send({"error": "visibility must be visible, hidden or default"}, 400)
+            ids = {int(i) for i in data.get("workset_ids", [])}
+            for wid in ids:
+                STATE.workset_view_visibility[(view_name, wid)] = wanted
+            return self._send({"status": "success", "message": "Set {} workset(s) to {} in '{}'".format(len(ids), wanted, view_name),
+                               "visibility": wanted, "worksets": STATE.worksets_response(view_name)["worksets"]})
+        if path == "/worksets/active/":
+            try:
+                wid = int(data.get("workset_id"))
+            except (TypeError, ValueError):
+                return self._send({"error": "workset_id is required"}, 400)
+            target = next((w for w in STATE.worksets if w["workset_id"] == wid), None)
+            if target is None or not target["is_open"]:
+                return self._send({"error": "Only an open workset can be made active"}, 400)
+            for ws in STATE.worksets:
+                ws["is_active"] = ws is target
+            return self._send({"status": "success", "message": "Active workset is now '{}'".format(target["name"]), "workset_id": wid})
+        if path in ("/view_filters/set/", "/view_filters/add/", "/view_filters/remove/"):
+            view_name = STATE.view_for(data)
+            if view_name is None:
+                return self._send({"error": "View not found"}, 404)
+            try:
+                fid = int(data.get("filter_id"))
+            except (TypeError, ValueError):
+                return self._send({"error": "filter_id is required"}, 400)
+            flt = next((f for f in STATE.filters if f["filter_id"] == fid), None)
+            if flt is None:
+                return self._send({"error": "Filter not found"}, 404)
+            if view_name in STATE.templated_views:
+                return self._send({"error": "Filters in '{}' are controlled by its view template. Edit the template or detach it first.".format(view_name)}, 409)
+            applied = STATE.view_filters.setdefault(view_name, [])
+            entry = next((a for a in applied if a["filter_id"] == fid), None)
+            if path == "/view_filters/remove/":
+                if entry:
+                    applied.remove(entry)
+                message = "Removed filter '{}'".format(flt["name"])
+            else:
+                if entry is None:
+                    entry = {"filter_id": fid, "enabled": True, "visible": True}
+                    applied.append(entry)
+                changes = []
+                if path == "/view_filters/set/":
+                    if data.get("enabled") is not None:
+                        entry["enabled"] = bool(data["enabled"]); changes.append("enabled" if entry["enabled"] else "disabled")
+                    if data.get("visible") is not None:
+                        entry["visible"] = bool(data["visible"]); changes.append("visible" if entry["visible"] else "hidden")
+                    message = "Filter '{}' {}".format(flt["name"], " and ".join(changes) or "unchanged")
+                else:
+                    message = "Added filter '{}'".format(flt["name"])
+            result = STATE.filters_response(view_name)
+            result["message"] = message
+            return self._send(result)
+        if path == "/links/load/":
+            ids = {int(i) for i in data.get("link_ids", [])}
+            load = bool(data.get("load", True))
+            done = []
+            for link in STATE.links:
+                if link["link_id"] in ids or link["type_id"] in ids:
+                    link["loaded"] = load
+                    link["status"] = "Loaded" if load else "Unloaded"
+                    done.append({"link_id": link["link_id"], "name": link["name"], "result": link["status"]})
+            if not done:
+                return self._send({"error": "Not a Revit link"}, 400)
+            return self._send({"status": "success", "message": "{} {} link(s)".format("Loaded" if load else "Unloaded", len(done)),
+                               "load": load, "results": done, "errors": [], "links": STATE.links_response(STATE.active_view)["links"]})
+        if path == "/links/visibility/":
+            view_name = STATE.view_for(data)
+            if view_name is None:
+                return self._send({"error": "View not found"}, 404)
+            if view_name in STATE.templated_views:
+                return self._send({"error": "Link visibility in '{}' is controlled by its view template. Edit the template or detach it first.".format(view_name)}, 409)
+            ids = {int(i) for i in data.get("link_ids", [])}
+            known = {l["link_id"] for l in STATE.links}
+            ids &= known
+            if not ids:
+                return self._send({"error": "link_ids must name Revit link instances"}, 400)
+            hidden = STATE.hidden_links.setdefault(view_name, set())
+            visible = bool(data.get("visible", True))
+            if visible:
+                hidden -= ids
+            else:
+                hidden |= ids
+            return self._send({"status": "success", "message": "{} {} link(s) in '{}'".format("Showed" if visible else "Hid", len(ids), view_name),
+                               "visible": visible, "links": STATE.links_response(view_name)["links"]})
         if path == "/select_elements/":
             STATE.selection = [int(i) for i in data.get("element_ids", [])]
             return self._send({"status": "success", "message": "Selected {} element(s)".format(len(STATE.selection)), "selected_count": len(STATE.selection)})

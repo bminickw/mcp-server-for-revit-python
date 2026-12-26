@@ -15,6 +15,7 @@ def register_tools(mcp_server, revit_get_func, revit_post_func, revit_image_func
     from .launch_tools import register_launch_tools
     from .document_tools import register_document_tools
     from .element_tools import register_element_tools
+    from .visibility_tools import register_visibility_tools
 
     # Register tools from each module
     register_status_tools(mcp_server, revit_get_func)
@@ -28,6 +29,7 @@ def register_tools(mcp_server, revit_get_func, revit_post_func, revit_image_func
     register_launch_tools(mcp_server, revit_get_func)
     register_document_tools(mcp_server, revit_get_func, revit_post_func)
     register_element_tools(mcp_server, revit_get_func, revit_post_func)
+    register_visibility_tools(mcp_server, revit_get_func, revit_post_func)
 
     if instance_api is not None:
         from .instance_tools import register_instance_tools
