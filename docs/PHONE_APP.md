@@ -25,7 +25,7 @@ pyRevit Routes inside Revit
 |-----|--------------|
 | **Home** | Connection status, open document, Revit version and instance switcher; active view; project info; warnings; element counts; levels; linked models. Quick actions: Refresh, Save, Sync with central, open the active view image. |
 | **Views** | Every exportable view grouped by type, with search. Tap one for a full-screen image (pinch to zoom, double-tap), make it the active view in Revit, or hand it to Claude. |
-| **Elements** | Elements in the active view or the current Revit selection, with category chips and search. Tap an element for its instance and type parameters; tap an instance parameter to edit it; select/zoom it in Revit; delete it (with confirmation); or ask Claude about it. |
+| **Elements** | Elements in the active view or the current Revit selection, with category chips and search. Lists are capped at 800 rows; on bigger views (tested with 100,000 elements) the search box and chips query Revit directly, so any element stays reachable. Tap an element for its instance and type parameters; tap an instance parameter to edit it; select/zoom it in Revit; delete it (with confirmation); or ask Claude about it. |
 | **Claude** | A chat with Claude that runs on your workstation with all the Revit MCP tools. It streams what it is doing (each tool call is shown as a chip you can expand) and sends back view images inline. This is the main way to make non-trivial changes from the phone. |
 | **⚙ Settings** | IronPython console (runs code inside Revit), pairing token, forget-this-phone. |
 
@@ -162,6 +162,7 @@ you can click through every screen.
 | `--token` / `REVIT_REMOTE_TOKEN` | stored file | Pairing token. |
 | `--public-url` | LAN addresses | Extra URL(s) to show on the pairing page. Repeatable. |
 | `--demo` | off | Fake Revit and scripted assistant. |
+| `--demo-elements N` | 62 | With `--demo`: pad the fake model out to N elements (e.g. `100000`) to stress-test the app. |
 | `REVIT_HOST`, `REVIT_PORT`, `REVIT_PORT_SCAN_*` | see README | Same Revit connection settings as `main.py`. |
 | `REVIT_REMOTE_MODEL`, `REVIT_REMOTE_EFFORT` | `claude-opus-5-6`, `medium` | Assistant model and effort. |
 | `REVIT_REMOTE_MAX_TOOL_ROUNDS` | `25` | Safety cap on tool calls per message. |

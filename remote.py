@@ -88,6 +88,8 @@ def main(argv=None) -> int:
     parser.add_argument("--port", type=int, default=int(os.environ.get("REVIT_REMOTE_PORT", "8787")))
     parser.add_argument("--token", default=None, help="Use this pairing token instead of the stored one.")
     parser.add_argument("--demo", action="store_true", help="Run against a built-in fake Revit (no Revit needed).")
+    parser.add_argument("--demo-elements", type=int, default=None, metavar="N",
+                        help="With --demo: pad the fake model out to N elements (stress testing).")
     parser.add_argument("--public-url", action="append", default=[],
                         help="Extra URL the phone can use (e.g. a Tailscale or tunnel address). Repeatable.")
     parser.add_argument("--log-level", default="info")
@@ -106,6 +108,8 @@ def main(argv=None) -> int:
 
     demo_server = None
     if args.demo:
+        if args.demo_elements:
+            os.environ["REVIT_REMOTE_DEMO_ELEMENTS"] = str(args.demo_elements)
         from revit_remote.demo import start_demo_revit
 
         demo_port = start_demo_revit()

@@ -403,6 +403,8 @@ def register_views_routes(api):
             limit = 5000
             include_levels = False
             include_location = False
+            search = u""
+            category_filter = None
             try:
                 if request and request.data:
                     data = (
@@ -413,6 +415,8 @@ def register_views_routes(api):
                     limit = int(data.get("limit", 5000))
                     include_levels = bool(data.get("include_levels", False))
                     include_location = bool(data.get("include_location", False))
+                    search = u"{}".format(data.get("search") or u"").strip().lower()
+                    category_filter = data.get("category") or None
             except Exception:
                 pass  # Use defaults if parsing fails
 
@@ -424,9 +428,12 @@ def register_views_routes(api):
             level_cache = {}  # {int(level_id): {"name": str, "id": int}}
 
             # Process elements, tracking category counts for ALL elements
+            # (search/category only decide which ones are returned, so a
+            # 100k-element view can be searched without shipping every row)
             elements_info = []
             category_counts = {}
             total_elements = 0
+            matched_elements = 0
 
             for elem in elements:
                 try:
@@ -443,13 +450,26 @@ def register_views_routes(api):
                         category_counts[cat_name] = 1
                     total_elements = total_elements + 1
 
+                    if category_filter and cat_name != category_filter:
+                        continue
+                    elem_id = element_id_value(elem.Id)
+                    elem_name = None
+                    if search:
+                        elem_name = normalize_string(get_element_name(elem))
+                        haystack = u"{} {} {}".format(elem_name, cat_name, elem_id).lower()
+                        if search not in haystack:
+                            continue
+                    matched_elements = matched_elements + 1
+
                     # Only build full element info up to the limit
                     if len(elements_info) >= limit:
                         continue
 
+                    if elem_name is None:
+                        elem_name = normalize_string(get_element_name(elem))
                     element_info = {
-                        "element_id": element_id_value(elem.Id),
-                        "name": normalize_string(get_element_name(elem)),
+                        "element_id": elem_id,
+                        "name": elem_name,
                         "category": cat_name,
                     }
 
@@ -522,23 +542,29 @@ def register_views_routes(api):
                     )
                     continue
 
-            truncated = total_elements > len(elements_info)
+            truncated = matched_elements > len(elements_info)
 
             result = {
                 "status": "success",
                 "view_name": normalize_string(get_element_name(current_view)),
                 "view_id": element_id_value(current_view.Id),
                 "total_elements": total_elements,
+                "matched_elements": matched_elements,
                 "returned_elements": len(elements_info),
                 "limit": limit,
+                "search": search or None,
+                "category": category_filter,
                 "truncated": truncated,
                 "elements": elements_info,
                 "category_counts": category_counts,
             }
 
             if truncated:
-                result["message"] = "Results truncated: showing {} of {} elements. Use limit parameter to retrieve more.".format(
-                    len(elements_info), total_elements
+                result["message"] = (
+                    "Results truncated: showing {} of {} matching elements. "
+                    "Narrow with search/category or raise limit.".format(
+                        len(elements_info), matched_elements
+                    )
                 )
 
             return routes.make_response(data=result)

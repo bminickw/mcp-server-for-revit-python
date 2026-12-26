@@ -19,13 +19,22 @@ def register_element_tools(mcp, revit_get, revit_post):
     """Register element tools with the MCP server."""
 
     @mcp.tool()
-    async def get_selected_elements(ctx: Context = None) -> str:
+    async def get_selected_elements(
+        limit: int = 5000, search: str = "", category: str = "", ctx: Context = None
+    ) -> str:
         """Get the elements currently selected in the Revit user interface.
 
-        Returns each element's id, name, category, type and level. Useful
-        when the user says "the selected wall" or "what I have selected".
+        Returns each element's id, name, category, type and level, plus
+        count (everything selected) and category_counts. Useful when the
+        user says "the selected wall" or "what I have selected". For huge
+        selections use search/category to narrow instead of raising limit.
         """
-        response = await revit_get("/selected_elements/", ctx)
+        data = {"limit": limit}
+        if search:
+            data["search"] = search
+        if category:
+            data["category"] = category
+        response = await revit_post("/selected_elements/", data, ctx)
         return _as_json(response)
 
     @mcp.tool()

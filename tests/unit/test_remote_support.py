@@ -121,7 +121,7 @@ class TestElementTools:
     @pytest.fixture(autouse=True)
     def setup(self, mock_mcp, mock_revit_get, mock_revit_post):
         mock_revit_get.return_value = {"status": "success", "elements": []}
-        mock_revit_post.return_value = {"status": "success", "message": "ok"}
+        mock_revit_post.return_value = {"status": "success", "message": "ok", "elements": []}
         register_element_tools(mock_mcp, mock_revit_get, mock_revit_post)
         self.tools = mock_mcp.tools
         self.get = mock_revit_get
@@ -135,8 +135,12 @@ class TestElementTools:
 
     async def test_get_selected_elements(self):
         out = await self.tools["get_selected_elements"](ctx=None)
-        self.get.assert_called_once_with("/selected_elements/", None)
+        self.post.assert_called_once_with("/selected_elements/", {"limit": 5000}, None)
         assert '"elements"' in out
+
+    async def test_get_selected_elements_filters(self):
+        await self.tools["get_selected_elements"](limit=50, search="desk", category="Furniture", ctx=None)
+        self.post.assert_called_once_with("/selected_elements/", {"limit": 50, "search": "desk", "category": "Furniture"}, None)
 
     async def test_select_elements(self):
         await self.tools["select_elements"]([1, 2], show=False, ctx=None)
@@ -208,3 +212,40 @@ class TestAssistantWithoutCredentials:
         assert [e["type"] for e in events] == ["conversation", "error", "done"]
         assert "ant auth login" in events[1]["message"]
         assert assistant.info()["available"] is False
+
+
+class TestDemoLargeModel:
+    """The fake Revit must behave like the real route on a 100k-element view."""
+
+    def _state(self, n):
+        from revit_remote import demo
+        state = demo.DemoState()
+        state.elements = demo._make_elements(n)
+        return state
+
+    def test_make_elements_pads_to_requested_size(self):
+        from revit_remote import demo
+        assert len(demo._make_elements(100000)) == 100000
+        assert len({e["element_id"] for e in demo._make_elements(5000)}) == 5000
+
+    def test_find_is_indexed_and_tolerant(self):
+        state = self._state(50000)
+        assert state.find(state.elements[-1]["element_id"]) is state.elements[-1]
+        assert state.find("not-an-id") is None
+        assert state.find(1) is None
+
+    def test_lazy_extras_do_not_leak_between_elements(self):
+        from revit_remote import demo
+        state = self._state(200)
+        a, b = state.elements[-1], state.elements[-2]
+        demo.DemoState.extras(a)["Room Bounding"] = ("Yes", "Integer", False)
+        assert demo.DemoState.extras(b)["Room Bounding"][0] == "No"
+
+    def test_selection_response_is_bounded_and_counts_everything(self):
+        state = self._state(20000)
+        state.selection = [e["element_id"] for e in state.elements]
+        r = state.selection_response({"limit": 800})
+        assert r["count"] == 20000 and r["returned_elements"] == 800 and r["truncated"] is True
+        assert sum(r["category_counts"].values()) == 20000
+        r = state.selection_response({"limit": 800, "category": "Doors", "search": "desk"})
+        assert r["matched_elements"] == 0 and r["elements"] == []

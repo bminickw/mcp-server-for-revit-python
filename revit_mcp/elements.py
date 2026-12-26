@@ -16,6 +16,9 @@ from utils import normalize_string, get_element_name, element_id_value
 
 logger = logging.getLogger(__name__)
 
+# Per-element result rows kept in a bulk set_parameter response.
+MAX_RESULT_ROWS = 500
+
 
 def _parse_body(request):
     """Return the JSON body of a request as a dict (empty dict if none)."""
@@ -163,27 +166,90 @@ def _set_parameter_value(param, value):
 def register_element_routes(api):
     """Register selection and element editing routes with the API."""
 
+    def _selection_response(doc, uidoc, limit=5000, search=u"", category_filter=None):
+        """Summaries of the selected elements, bounded so a 100k selection
+        does not stall Revit while every element is described."""
+        selected_ids = list(uidoc.Selection.GetElementIds())
+        elements = []
+        category_counts = {}
+        matched = 0
+        for eid in selected_ids:
+            try:
+                elem = doc.GetElement(eid)
+                if not elem:
+                    continue
+                cat_name = "Unknown"
+                try:
+                    if elem.Category:
+                        cat_name = normalize_string(elem.Category.Name)
+                except Exception:
+                    pass
+                category_counts[cat_name] = category_counts.get(cat_name, 0) + 1
+                if category_filter and cat_name != category_filter:
+                    continue
+                if search:
+                    haystack = u"{} {} {}".format(
+                        normalize_string(get_element_name(elem)), cat_name, element_id_value(eid)
+                    ).lower()
+                    if search not in haystack:
+                        continue
+                matched += 1
+                if len(elements) < limit:
+                    elements.append(_element_summary(doc, elem))
+            except Exception as e:
+                logger.warning("Could not read selected element: {}".format(e))
+        truncated = matched > len(elements)
+        data = {
+            "status": "success",
+            "count": len(selected_ids),
+            "matched_elements": matched,
+            "returned_elements": len(elements),
+            "limit": limit,
+            "truncated": truncated,
+            "elements": elements,
+            "category_counts": category_counts,
+        }
+        if truncated:
+            data["message"] = "Showing {} of {} selected elements. Narrow with search/category or raise limit.".format(
+                len(elements), matched
+            )
+        return data
+
     @api.route("/selected_elements/", methods=["GET"])
     def get_selected_elements(doc, uidoc):
-        """Return the elements currently selected in the Revit UI."""
+        """Return the elements currently selected in the Revit UI (first 5000)."""
         try:
             if not doc or not uidoc:
                 return routes.make_response(
                     data={"error": "No active Revit document"}, status=503
                 )
-            elements = []
-            for eid in uidoc.Selection.GetElementIds():
-                try:
-                    elem = doc.GetElement(eid)
-                    if elem:
-                        elements.append(_element_summary(doc, elem))
-                except Exception as e:
-                    logger.warning("Could not read selected element: {}".format(e))
-            return routes.make_response(
-                data={"status": "success", "count": len(elements), "elements": elements}
-            )
+            return routes.make_response(data=_selection_response(doc, uidoc))
         except Exception as e:
             logger.error("Get selected elements failed: {}".format(str(e)))
+            return routes.make_response(data={"error": str(e)}, status=500)
+
+    @api.route("/selected_elements/", methods=["POST"])
+    def query_selected_elements(doc, uidoc, request):
+        """Selected elements with paging/filtering.
+
+        Payload: {"limit": 800, "search": "desk", "category": "Furniture"}
+        """
+        try:
+            if not doc or not uidoc:
+                return routes.make_response(
+                    data={"error": "No active Revit document"}, status=503
+                )
+            data = _parse_body(request)
+            try:
+                limit = max(1, int(data.get("limit", 5000)))
+            except (TypeError, ValueError):
+                limit = 5000
+            search = u"{}".format(data.get("search") or u"").strip().lower()
+            return routes.make_response(
+                data=_selection_response(doc, uidoc, limit, search, data.get("category") or None)
+            )
+        except Exception as e:
+            logger.error("Query selected elements failed: {}".format(str(e)))
             return routes.make_response(data={"error": str(e)}, status=500)
 
     @api.route("/select_elements/", methods=["POST"])
@@ -334,17 +400,23 @@ def register_element_routes(api):
                 raise tx_error
 
             succeeded = sum(1 for r in results if r["success"])
-            return routes.make_response(
-                data={
-                    "status": "success" if succeeded else "error",
-                    "message": "Updated '{}' on {} of {} element(s)".format(
-                        parameter_name, succeeded, len(results)
-                    ),
-                    "parameter_name": parameter_name,
-                    "results": results,
-                },
-                status=200 if succeeded else 400,
-            )
+            payload = {
+                "status": "success" if succeeded else "error",
+                "message": "Updated '{}' on {} of {} element(s)".format(
+                    parameter_name, succeeded, len(results)
+                ),
+                "parameter_name": parameter_name,
+                "succeeded": succeeded,
+                "failed": len(results) - succeeded,
+                "results": results,
+            }
+            if len(results) > MAX_RESULT_ROWS:
+                # A bulk edit of thousands of elements: report the failures,
+                # not a row per success.
+                failures = [r for r in results if not r["success"]]
+                payload["results"] = failures[:MAX_RESULT_ROWS]
+                payload["results_truncated"] = True
+            return routes.make_response(data=payload, status=200 if succeeded else 400)
         except Exception as e:
             logger.error("Set parameter failed: {}".format(str(e)))
             return routes.make_response(data={"error": str(e)}, status=500)

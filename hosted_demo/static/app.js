@@ -455,43 +455,92 @@
 
   // ------------------------------------------------------------------ elements
   const CAT_ICONS = { Walls: "▭", Doors: "▯", Windows: "◫", Floors: "▬", Rooms: "⌂", Furniture: "⌸", Columns: "▮", Ceilings: "▔", Roofs: "⌃", Stairs: "≡", "Plumbing Fixtures": "⚲", "Lighting Fixtures": "✧" };
-  async function loadElements() {
-    $("#elements-list").innerHTML = `<div class="muted pad">Loading…</div>`;
-    try {
-      if (state.elementSource === "view") {
-        const r = await api("/api/views/current/elements", { method: "POST", body: { limit: 800, include_levels: true } });
-        state.elements = r.elements || [];
-        state.elementsMeta = { text: `${fmt(r.returned_elements)} of ${fmt(r.total_elements)} elements in “${r.view_name}”${r.truncated ? " (first " + r.limit + ")" : ""}`, counts: r.category_counts || {} };
-      } else {
-        const r = await api("/api/selection");
-        state.elements = r.elements || [];
-        const counts = {};
-        state.elements.forEach((e) => { counts[e.category || "Other"] = (counts[e.category || "Other"] || 0) + 1; });
-        state.elementsMeta = { text: `${fmt(r.count)} selected in Revit`, counts };
-      }
-      state.elementFilter = "all";
-      renderElements();
-    } catch (e) { $("#elements-list").innerHTML = `<div class="muted pad">${esc(e.message)}</div>`; state.elementsMeta = { text: "", counts: {} }; }
+  // Element lists are capped at 800 rows. For small views the search box and
+  // category chips filter locally; once the server reports more matches than
+  // it returned, they re-query the server so a 100,000-element view stays
+  // searchable from the phone.
+  const ELEMENT_PAGE = 800;
+  let elementsRequest = 0;
+  let elementsSearchTimer = null;
+
+  function elementFilters() {
+    const q = $("#elements-search").value.trim();
+    const filters = {};
+    if (q) filters.search = q;
+    if (state.elementFilter && state.elementFilter !== "all") filters.category = state.elementFilter;
+    return filters;
   }
+
+  async function loadElements({ keepFilter = false } = {}) {
+    const seq = ++elementsRequest;
+    if (!keepFilter) state.elementFilter = "all";
+    const filters = keepFilter ? elementFilters() : {};
+    if (!state.elements || !state.elements.length) $("#elements-list").innerHTML = `<div class="muted pad">Loading…</div>`;
+    else $("#elements-meta").textContent = "Searching…";
+    try {
+      let r;
+      if (state.elementSource === "view") {
+        r = await api("/api/views/current/elements", { method: "POST", body: Object.assign({ limit: ELEMENT_PAGE, include_levels: true }, filters) });
+      } else {
+        const qs = new URLSearchParams(Object.assign({ limit: String(ELEMENT_PAGE) }, filters));
+        r = await api("/api/selection?" + qs.toString());
+      }
+      if (seq !== elementsRequest) return; // a newer request superseded this one
+      const total = state.elementSource === "view" ? r.total_elements : r.count;
+      const matched = typeof r.matched_elements === "number" ? r.matched_elements : (r.elements || []).length;
+      const returned = typeof r.returned_elements === "number" ? r.returned_elements : (r.elements || []).length;
+      const truncated = !!r.truncated || matched > returned;
+      state.elements = r.elements || [];
+      let counts = r.category_counts;
+      if (!counts) { counts = {}; state.elements.forEach((e) => { counts[e.category || "Other"] = (counts[e.category || "Other"] || 0) + 1; }); }
+      const where = state.elementSource === "view" ? `in “${r.view_name}”` : "selected in Revit";
+      const filtered = !!(filters.search || filters.category);
+      const text = filtered ? `${fmt(matched)} match${matched === 1 ? "" : "es"} of ${fmt(total)} ${where}` : `${fmt(total)} elements ${where}`;
+      state.elementsMeta = { text, counts, truncated, total, matched, remote: filtered || truncated };
+      renderElements();
+    } catch (e) {
+      if (seq !== elementsRequest) return;
+      $("#elements-list").innerHTML = `<div class="muted pad">${esc(e.message)}</div>`;
+      state.elementsMeta = { text: "", counts: {}, truncated: false, remote: false };
+      state.elements = [];
+    }
+  }
+
+  function onElementsSearch() {
+    renderElements();
+    if (!state.elementsMeta || !state.elementsMeta.remote) return;
+    clearTimeout(elementsSearchTimer);
+    elementsSearchTimer = setTimeout(() => { elementsSearchTimer = null; loadElements({ keepFilter: true }); }, 350);
+  }
+
   function renderElements() {
     const q = norm($("#elements-search").value.trim());
     const counts = Object.entries(state.elementsMeta.counts).sort((a, b) => b[1] - a[1]);
     $("#elements-meta").textContent = state.elementsMeta.text;
     $("#elements-filters").innerHTML = [`<button class="chip ${state.elementFilter === "all" ? "active" : ""}" data-c="all">All</button>`]
       .concat(counts.map(([c, n]) => `<button class="chip ${state.elementFilter === c ? "active" : ""}" data-c="${esc(c)}">${esc(c)} <span class="n">${fmt(n)}</span></button>`)).join("");
-    $$("[data-c]", $("#elements-filters")).forEach((b) => b.addEventListener("click", () => { state.elementFilter = b.dataset.c; renderElements(); }));
+    $$("[data-c]", $("#elements-filters")).forEach((b) => b.addEventListener("click", () => {
+      state.elementFilter = b.dataset.c;
+      if (state.elementsMeta.remote) loadElements({ keepFilter: true }); else renderElements();
+    }));
 
     const matching = state.elements.filter((e) => (state.elementFilter === "all" || e.category === state.elementFilter) &&
       (!q || [e.name, e.category, e.level, e.type_name, String(e.element_id)].some((f) => f && norm(f).includes(q))));
     const rows = matching.slice(0, 400);
-    if (matching.length > rows.length) $("#elements-meta").textContent = `${state.elementsMeta.text} · showing the first ${rows.length} of ${fmt(matching.length)}, search or filter to narrow`;
+    // How many the user could reach: the server's match count when the list came back capped, else what is loaded.
+    const reachable = state.elementsMeta.remote ? Math.max(state.elementsMeta.matched || 0, matching.length) : matching.length;
+    if (reachable > rows.length) $("#elements-meta").textContent = `${state.elementsMeta.text} · showing the first ${rows.length}, search or filter to narrow`;
+    if (!matching.length && state.elementsMeta.remote && elementsSearchTimer) {
+      $("#elements-list").innerHTML = `<div class="muted pad">Searching…</div>`;
+      return;
+    }
     $("#elements-list").innerHTML = rows.length ? rows.map((e) =>
       `<button class="item" data-id="${e.element_id}"><div class="ico">${CAT_ICONS[e.category] || "▫"}</div><div class="body"><div class="t">${esc(e.name || e.type_name || "Element")}</div><div class="s">${esc(e.category || "")}${e.level ? " · " + esc(e.level) : ""}</div></div><div class="right">#${e.element_id}</div></button>`).join("")
       : `<div class="muted pad">${state.elementSource === "selection" ? "Nothing is selected in Revit." : "No elements match."}</div>`;
     $$("[data-id]", $("#elements-list")).forEach((b) => b.addEventListener("click", () => openElement(Number(b.dataset.id))));
   }
-  $("#elements-search").addEventListener("input", renderElements);
-  $("#elements-refresh").addEventListener("click", loadElements);
+  $("#elements-search").addEventListener("input", onElementsSearch);
+  $("#elements-refresh").addEventListener("click", () => loadElements({ keepFilter: true }));
   $$(".seg").forEach((b) => b.addEventListener("click", () => { $$(".seg").forEach((x) => x.classList.toggle("active", x === b)); state.elementSource = b.dataset.source; loadElements(); }));
 
   // ------------------------------------------------------------------ bottom sheet

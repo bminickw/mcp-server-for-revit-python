@@ -166,6 +166,17 @@ class TestViews:
         client.post("/api/views/current/elements", json={}, headers=auth())
         assert ("POST", "/current_view_elements/", {"limit": 500, "include_levels": True, "include_location": False}) in calls
 
+    def test_current_view_elements_filters(self, client, calls):
+        client.post("/api/views/current/elements", json={"limit": 800, "search": "  desk ", "category": "Furniture"}, headers=auth())
+        assert ("POST", "/current_view_elements/", {"limit": 800, "include_levels": True, "include_location": False,
+                                                    "search": "desk", "category": "Furniture"}) in calls
+
+    def test_current_view_elements_ignores_all_category_and_bounds_search(self, client, calls):
+        client.post("/api/views/current/elements", json={"category": "all", "search": "x" * 500}, headers=auth())
+        sent = [c for c in calls if c[1] == "/current_view_elements/"][-1][2]
+        assert "category" not in sent
+        assert len(sent["search"]) == 200
+
 
 # ---- elements --------------------------------------------------------------
 
@@ -196,6 +207,11 @@ class TestElements:
         client.post("/api/selection", json={"element_ids": [1, 2], "show": False}, headers=auth())
         assert ("POST", "/select_elements/", {"element_ids": [1, 2], "show": False}) in calls
         assert client.get("/api/selection", headers=auth()).status_code == 200
+        assert ("POST", "/selected_elements/", {"limit": 500}) in calls
+
+    def test_selection_read_is_bounded_and_filterable(self, client, calls):
+        assert client.get("/api/selection?limit=999999&q=wall&category=Walls", headers=auth()).status_code == 200
+        assert ("POST", "/selected_elements/", {"limit": 100000, "search": "wall", "category": "Walls"}) in calls
 
 
 # ---- document / code / errors ----------------------------------------------

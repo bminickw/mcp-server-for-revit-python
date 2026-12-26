@@ -68,6 +68,18 @@ def _int_or(value: Any, default: int, lo: int = 1, hi: int = 100000) -> int:
     return max(lo, min(hi, number))
 
 
+def _element_filters(source: Any) -> Dict[str, str]:
+    """Optional search/category filters for element listings (bounded strings)."""
+    out: Dict[str, str] = {}
+    search = str(source.get("search") or source.get("q") or "").strip()
+    if search:
+        out["search"] = search[:200]
+    category = str(source.get("category") or "").strip()
+    if category and category.lower() != "all":
+        out["category"] = category[:100]
+    return out
+
+
 class TokenAuthMiddleware(BaseHTTPMiddleware):
     """Require the pairing token on every /api request."""
 
@@ -164,12 +176,16 @@ def create_app(
             "include_levels": bool(body.get("include_levels", True)),
             "include_location": bool(body.get("include_location", False)),
         }
-        return JSONResponse(await bridge.post("/current_view_elements/", payload, timeout=60.0))
+        payload.update(_element_filters(body))
+        return JSONResponse(await bridge.post("/current_view_elements/", payload, timeout=120.0))
 
     # ---- elements ----------------------------------------------------------------
 
     async def api_selection(request: Request):
-        return JSONResponse(await bridge.get("/selected_elements/"))
+        q = request.query_params
+        payload = {"limit": _int_or(q.get("limit"), 500)}
+        payload.update(_element_filters(q))
+        return JSONResponse(await bridge.post("/selected_elements/", payload, timeout=120.0))
 
     async def api_select(request: Request):
         body = await _json_body(request)

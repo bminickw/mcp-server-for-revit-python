@@ -9,6 +9,7 @@ and draws simple PNG floor plans in pure Python (no Pillow needed).
 import base64
 import copy
 import json
+import os
 import re
 import struct
 import threading
@@ -158,7 +159,23 @@ VIEWS = {
 }
 
 
-def _make_elements():
+DEMO_ELEMENTS_ENV = "REVIT_REMOTE_DEMO_ELEMENTS"
+
+
+def _default_extras(cat):
+    """Typed extra parameters: (value, storage_type, read_only)."""
+    return {
+        "Area": ("132 SF", "Double", True),
+        "Volume": ("88.0 CF", "Double", True),
+        "Unconnected Height": ("10' 0\"", "Double", False),
+        "Room Bounding": ("Yes" if cat == "Walls" else "No", "Integer", False),
+    }
+
+
+def _make_elements(total=None):
+    """Build the demo model. ``total`` (or the REVIT_REMOTE_DEMO_ELEMENTS env
+    var) pads the 62 hand-written elements out to a large model so the app
+    can be exercised against views with tens of thousands of elements."""
     elements = []
     eid = 2000
     cats = [
@@ -195,14 +212,34 @@ def _make_elements():
                         "Level": level["name"],
                     },
                     # typed extras: (value, storage_type, read_only)
-                    "extras": {
-                        "Area": ("132 SF", "Double", True),
-                        "Volume": ("88.0 CF", "Double", True),
-                        "Unconnected Height": ("10' 0\"", "Double", False),
-                        "Room Bounding": ("Yes" if cat == "Walls" else "No", "Integer", False),
-                    },
+                    "extras": _default_extras(cat),
                 }
             )
+    if total is None:
+        try:
+            total = int(os.environ.get(DEMO_ELEMENTS_ENV, "0") or 0)
+        except ValueError:
+            total = 0
+    n = len(elements)
+    while len(elements) < total:
+        i = len(elements)
+        cat, family, types = cats[i % len(cats)]
+        level = LEVELS[1 + (i % 2)]
+        eid += 1
+        elements.append(
+            {
+                "element_id": eid,
+                "name": "{} {}".format(types[i % len(types)], i - n + 1),
+                "category": cat,
+                "category_id": -2000000 - len(cat),
+                "type_name": types[i % len(types)],
+                "family_name": family,
+                "level": level["name"],
+                "level_id": level["id"],
+                "parameters": {"Comments": "", "Mark": str(i), "Phase Created": "New Construction", "Level": level["name"]},
+                # extras are created on first use to keep a 100k model light
+            }
+        )
     return elements
 
 
@@ -221,13 +258,44 @@ class DemoState:
         self.central_path = None
 
     def find(self, element_id):
-        for e in self.elements:
-            if e["element_id"] == int(element_id):
-                return e
-        return None
+        try:
+            key = int(element_id)
+        except (TypeError, ValueError):
+            return None
+        index = getattr(self, "_index", None)
+        if index is None or len(index) != len(self.elements):
+            index = self._index = {e["element_id"]: e for e in self.elements}
+        return index.get(key)
+
+    @staticmethod
+    def extras(e):
+        if "extras" not in e:
+            e["extras"] = _default_extras(e["category"])
+        return e["extras"]
 
     def summary(self, e):
         return {k: e[k] for k in ("element_id", "name", "category", "type_name", "level")}
+
+    def selection_response(self, data):
+        limit = int(data.get("limit", 5000) or 5000)
+        search = str(data.get("search") or "").strip().lower()
+        category = data.get("category") or None
+        selected = set(self.selection)
+        els, counts, matched = [], {}, 0
+        for e in self.elements:
+            if e["element_id"] not in selected:
+                continue
+            counts[e["category"]] = counts.get(e["category"], 0) + 1
+            if category and e["category"] != category:
+                continue
+            if search and search not in "{} {} {}".format(e["name"], e["category"], e["element_id"]).lower():
+                continue
+            matched += 1
+            if len(els) < limit:
+                els.append(self.summary(e))
+        return {"status": "success", "count": len(selected), "matched_elements": matched,
+                "returned_elements": len(els), "limit": limit, "truncated": len(els) < matched,
+                "elements": els, "category_counts": counts}
 
     def info(self, e):
         params = [
@@ -236,7 +304,7 @@ class DemoState:
         ]
         params += [
             {"name": k, "value": v[0], "storage_type": v[1], "is_read_only": v[2]}
-            for k, v in sorted(e.get("extras", {}).items())
+            for k, v in sorted(STATE.extras(e).items())
         ]
         out = self.summary(e)
         out.update(
@@ -335,8 +403,7 @@ class DemoHandler(BaseHTTPRequestHandler):
             return self._send({"image_data": base64.b64encode(png).decode("ascii"), "content_type": "image/png",
                                "view_name": name, "file_size_bytes": len(png), "export_success": True})
         if path == "/selected_elements/":
-            els = [STATE.summary(e) for e in STATE.elements if e["element_id"] in STATE.selection]
-            return self._send({"status": "success", "count": len(els), "elements": els})
+            return self._send(STATE.selection_response({}))
         if path.startswith("/element_info/"):
             e = STATE.find(path[len("/element_info/"):])
             if not e:
@@ -354,18 +421,31 @@ class DemoHandler(BaseHTTPRequestHandler):
         data = self._body()
         if path == "/current_view_elements/":
             limit = int(data.get("limit", 5000))
+            search = str(data.get("search") or "").strip().lower()
+            category = data.get("category") or None
             counts = {}
+            els = []
+            matched = 0
             for e in STATE.elements:
                 counts[e["category"]] = counts.get(e["category"], 0) + 1
-            els = []
-            for e in STATE.elements[:limit]:
+                if category and e["category"] != category:
+                    continue
+                if search and search not in "{} {} {}".format(e["name"], e["category"], e["element_id"]).lower():
+                    continue
+                matched += 1
+                if len(els) >= limit:
+                    continue
                 row = {"element_id": e["element_id"], "name": e["name"], "category": e["category"], "category_id": e["category_id"]}
                 if data.get("include_levels"):
                     row["level"], row["level_id"] = e["level"], e["level_id"]
                 els.append(row)
             return self._send({"status": "success", "view_name": STATE.active_view, "view_id": 7001,
-                               "total_elements": len(STATE.elements), "returned_elements": len(els), "limit": limit,
-                               "truncated": len(els) < len(STATE.elements), "elements": els, "category_counts": counts})
+                               "total_elements": len(STATE.elements), "matched_elements": matched,
+                               "returned_elements": len(els), "limit": limit, "search": search or None,
+                               "category": category, "truncated": len(els) < matched, "elements": els,
+                               "category_counts": counts})
+        if path == "/selected_elements/":
+            return self._send(STATE.selection_response(data))
         if path == "/select_elements/":
             STATE.selection = [int(i) for i in data.get("element_ids", [])]
             return self._send({"status": "success", "message": "Selected {} element(s)".format(len(STATE.selection)), "selected_count": len(STATE.selection)})
@@ -378,7 +458,7 @@ class DemoHandler(BaseHTTPRequestHandler):
                     continue
                 name = data.get("parameter_name")
                 value = data.get("value")
-                extras = e.get("extras", {})
+                extras = STATE.extras(e)
                 if name in READ_ONLY_PARAMS or (name in extras and extras[name][2]):
                     results.append({"element_id": raw, "success": False, "error": "Parameter '{}' is read-only".format(name)})
                     continue
@@ -397,9 +477,13 @@ class DemoHandler(BaseHTTPRequestHandler):
                     continue
                 results.append({"element_id": raw, "success": True, "new_value": value})
             ok = sum(1 for r in results if r["success"])
-            return self._send({"status": "success" if ok else "error", "parameter_name": data.get("parameter_name"),
-                               "message": "Updated '{}' on {} of {} element(s)".format(data.get("parameter_name"), ok, len(results)),
-                               "results": results}, 200 if ok else 400)
+            payload = {"status": "success" if ok else "error", "parameter_name": data.get("parameter_name"),
+                       "message": "Updated '{}' on {} of {} element(s)".format(data.get("parameter_name"), ok, len(results)),
+                       "succeeded": ok, "failed": len(results) - ok, "results": results}
+            if len(results) > 500:
+                payload["results"] = [r for r in results if not r["success"]][:500]
+                payload["results_truncated"] = True
+            return self._send(payload, 200 if ok else 400)
         if path == "/delete_elements/":
             ids = {int(i) for i in data.get("element_ids", [])}
             before = len(STATE.elements)
