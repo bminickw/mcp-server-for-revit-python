@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pair your phone · Revit Remote</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background:#0f172a; color:#e2e8f0; margin:0; display:flex; min-height:100vh; align-items:center; justify-content:center; }
+  .card { background:#1e293b; border-radius:20px; padding:32px; max-width:520px; width:92%; box-shadow:0 20px 60px rgba(0,0,0,.4); }
+  h1 { margin:0 0 6px; font-size:24px; }
+  p { color:#94a3b8; line-height:1.5; }
+  .qr { background:#fff; border-radius:16px; padding:18px; display:flex; justify-content:center; margin:20px 0; }
+  .qr svg { width:260px; height:260px; }
+  code, .link { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size:13px; word-break:break-all; background:#0f172a; padding:10px 12px; border-radius:10px; display:block; color:#7dd3fc; }
+  label { display:block; font-size:13px; color:#94a3b8; margin:18px 0 6px; }
+  select { width:100%; padding:10px; border-radius:10px; border:1px solid #334155; background:#0f172a; color:#e2e8f0; font-size:15px; }
+  .muted { color:#94a3b8; }
+  ol { color:#cbd5e1; line-height:1.7; padding-left:20px; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Pair your phone</h1>
+  <p>Scan with the phone's camera. The link carries the pairing token, so only share it with your own devices.</p>
+  <div class="qr">{{QR}}</div>
+  <span class="link">{{LINK}}</span>
+  <form method="get">
+    <label for="url">Address the phone will use</label>
+    <select id="url" name="url" onchange="this.form.submit()">{{OPTIONS}}</select>
+  </form>
+  <ol>
+    <li>Open the link on the phone (same Wi-Fi, VPN or Tailscale network).</li>
+    <li>Use the browser's <b>Share → Add to Home Screen</b> to install it as an app.</li>
+    <li>The token is remembered on the phone; revoke it by deleting the token file and restarting.</li>
+  </ol>
+  <p class="muted">Token: <code style="display:inline;padding:2px 6px">{{TOKEN}}</code></p>
+</div>
+</body>
+</html>

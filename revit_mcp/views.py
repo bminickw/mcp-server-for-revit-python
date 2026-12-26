@@ -552,4 +552,83 @@ def register_views_routes(api):
                 status=500,
             )
 
+    @api.route("/activate_view/", methods=["POST"])
+    def activate_view(doc, uidoc, request):
+        """
+        Make a view the active view in the Revit UI.
+
+        Expected JSON payload: {"view_name": "Level 1"} or {"view_id": 12345}
+        """
+        try:
+            if not doc or not uidoc:
+                return routes.make_response(
+                    data={"error": "No active Revit document"}, status=503
+                )
+
+            data = {}
+            if request and request.data:
+                data = (
+                    json.loads(request.data)
+                    if isinstance(request.data, str)
+                    else request.data
+                )
+            view_name = data.get("view_name")
+            view_id = data.get("view_id")
+
+            target_view = None
+            if view_id is not None:
+                try:
+                    candidate = doc.GetElement(DB.ElementId(int(view_id)))
+                    if isinstance(candidate, DB.View):
+                        target_view = candidate
+                except Exception:
+                    target_view = None
+            elif view_name:
+                wanted = normalize_string(unquote(view_name))
+                for view in DB.FilteredElementCollector(doc).OfClass(DB.View).ToElements():
+                    try:
+                        if normalize_string(get_element_name(view)) == wanted:
+                            target_view = view
+                            break
+                    except Exception:
+                        continue
+            else:
+                return routes.make_response(
+                    data={"error": "view_name or view_id is required"}, status=400
+                )
+
+            if not target_view:
+                return routes.make_response(
+                    data={"error": "View not found"}, status=404
+                )
+
+            if getattr(target_view, "IsTemplate", False):
+                return routes.make_response(
+                    data={"error": "Cannot activate a view template"}, status=400
+                )
+
+            # RequestViewChange is safe from an API context; fall back to the
+            # direct property for older pyRevit/Revit combinations.
+            try:
+                uidoc.RequestViewChange(target_view)
+            except Exception:
+                uidoc.ActiveView = target_view
+
+            return routes.make_response(
+                data={
+                    "status": "success",
+                    "message": "Activated view '{}'".format(
+                        normalize_string(get_element_name(target_view))
+                    ),
+                    "view_name": normalize_string(get_element_name(target_view)),
+                    "view_id": element_id_value(target_view.Id),
+                }
+            )
+        except Exception as e:
+            logger.error("Activate view failed: {}".format(str(e)))
+            return routes.make_response(
+                data={"error": "Failed to activate view: {}".format(str(e))},
+                status=500,
+            )
+
     logger.info("Views routes registered successfully")

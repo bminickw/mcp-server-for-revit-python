@@ -1,0 +1,555 @@
+# -*- coding: utf-8 -*-
+"""A fake pyRevit Routes server for trying Revit Remote without Revit.
+
+It mimics the JSON shapes of the real routes closely enough for the phone
+app and the MCP tools, keeps a small in-memory "model" so edits are visible,
+and draws simple PNG floor plans in pure Python (no Pillow needed).
+"""
+
+import base64
+import copy
+import json
+import struct
+import threading
+import zlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import unquote
+
+# ---- tiny PNG rasteriser ---------------------------------------------------------
+
+
+class Canvas:
+    def __init__(self, width, height, background=(255, 255, 255)):
+        self.w, self.h = width, height
+        self.px = bytearray(background * width * height)
+
+    def set(self, x, y, color):
+        if 0 <= x < self.w and 0 <= y < self.h:
+            i = (y * self.w + x) * 3
+            self.px[i : i + 3] = bytes(color)
+
+    def rect(self, x0, y0, x1, y1, color, thickness=3):
+        for t in range(thickness):
+            for x in range(x0, x1 + 1):
+                self.set(x, y0 + t, color)
+                self.set(x, y1 - t, color)
+            for y in range(y0, y1 + 1):
+                self.set(x0 + t, y, color)
+                self.set(x1 - t, y, color)
+
+    def fill(self, x0, y0, x1, y1, color):
+        for y in range(y0, y1 + 1):
+            for x in range(x0, x1 + 1):
+                self.set(x, y, color)
+
+    def line(self, x0, y0, x1, y1, color, thickness=2):
+        dx, dy = abs(x1 - x0), abs(y1 - y0)
+        steps = max(dx, dy, 1)
+        for s in range(steps + 1):
+            x = x0 + (x1 - x0) * s // steps
+            y = y0 + (y1 - y0) * s // steps
+            for ox in range(thickness):
+                for oy in range(thickness):
+                    self.set(x + ox, y + oy, color)
+
+    def png(self):
+        raw = bytearray()
+        stride = self.w * 3
+        for y in range(self.h):
+            raw.append(0)
+            raw.extend(self.px[y * stride : (y + 1) * stride])
+
+        def chunk(tag, data):
+            body = tag + data
+            return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+
+        return (
+            b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", self.w, self.h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(bytes(raw), 6))
+            + chunk(b"IEND", b"")
+        )
+
+
+def draw_plan(title_seed, kind="plan"):
+    c = Canvas(900, 640)
+    ink = (40, 44, 52)
+    wall = (30, 30, 30)
+    accent = (14, 165, 233)
+    light = (226, 232, 240)
+    seed = sum(ord(ch) for ch in title_seed)
+    if kind == "3d":
+        # a faux axonometric box building
+        c.fill(0, 0, 899, 639, (248, 250, 252))
+        ox, oy = 220, 140
+        c.line(ox, oy + 300, ox + 300, oy + 400, wall, 3)
+        c.line(ox + 300, oy + 400, ox + 560, oy + 280, wall, 3)
+        c.line(ox, oy + 300, ox, oy + 60, wall, 3)
+        c.line(ox + 300, oy + 400, ox + 300, oy + 160, wall, 3)
+        c.line(ox + 560, oy + 280, ox + 560, oy + 40, wall, 3)
+        c.line(ox, oy + 60, ox + 300, oy + 160, wall, 3)
+        c.line(ox + 300, oy + 160, ox + 560, oy + 40, wall, 3)
+        c.line(ox, oy + 60, ox + 260, oy - 60, wall, 3)
+        c.line(ox + 260, oy - 60, ox + 560, oy + 40, wall, 3)
+        for i in range(1, 5):
+            y = oy + 300 - i * 50
+            c.line(ox + 20, y + 7, ox + 60, y + 20, accent, 2)
+            c.line(ox + 80, y + 27, ox + 120, y + 40, accent, 2)
+            c.line(ox + 340, y - 20, ox + 380, y - 38, accent, 2)
+            c.line(ox + 420, y - 56, ox + 460, y - 74, accent, 2)
+        return c.png()
+    if kind == "section":
+        c.fill(0, 0, 899, 639, (250, 250, 250))
+        c.line(60, 560, 840, 560, wall, 4)
+        for i in range(4):
+            y = 560 - (i + 1) * 110
+            c.line(80, y, 820, y, wall, 3)
+            c.line(90, y + 8, 810, y + 8, light, 2)
+        c.line(80, 120, 80, 560, wall, 4)
+        c.line(820, 120, 820, 560, wall, 4)
+        c.line(80, 120, 450, 40, wall, 4)
+        c.line(450, 40, 820, 120, wall, 4)
+        for i in range(4):
+            y = 560 - (i + 1) * 110 + 30
+            for x in range(140, 800, 160):
+                c.rect(x, y, x + 70, y + 60, accent, 2)
+        return c.png()
+    # floor plan
+    c.fill(0, 0, 899, 639, (255, 255, 255))
+    c.rect(80, 70, 820, 570, wall, 6)
+    c.line(80, 320 + seed % 40, 820, 320 + seed % 40, wall, 5)
+    c.line(420 + seed % 60, 70, 420 + seed % 60, 570, wall, 5)
+    c.line(620, 320 + seed % 40, 620, 570, wall, 4)
+    for x in range(140, 800, 120):  # doors
+        c.line(x, 70, x + 40, 70, (255, 255, 255), 6)
+        c.line(x, 70, x, 110, ink, 2)
+    for y in range(140, 540, 90):  # windows
+        c.line(80, y, 80, y + 50, accent, 6)
+        c.line(820, y, 820, y + 50, accent, 6)
+    c.rect(130, 120, 300, 230, light, 2)  # furniture
+    c.rect(150, 400, 260, 520, light, 2)
+    c.rect(680, 380, 790, 500, light, 2)
+    for i in range(1, 8):  # grid lines
+        x = 80 + i * 105
+        c.line(x, 20, x, 60, (120, 120, 120), 1)
+        c.rect(x - 14, 8, x + 14, 36, (120, 120, 120), 1)
+    return c.png()
+
+
+# ---- fake model ----------------------------------------------------------------
+
+LEVELS = [
+    {"name": "Level 0 - Garage", "elevation": -10.0, "id": 30},
+    {"name": "Level 1", "elevation": 0.0, "id": 31},
+    {"name": "Level 2", "elevation": 12.0, "id": 32},
+    {"name": "Roof", "elevation": 24.0, "id": 33},
+]
+
+VIEWS = {
+    "floor_plans": ["Level 0 - Garage", "Level 1", "Level 1 - Furniture", "Level 2", "Roof", "Site"],
+    "ceiling_plans": ["Level 1 RCP", "Level 2 RCP"],
+    "elevations": ["North", "South", "East", "West"],
+    "sections": ["Section A-A", "Section B-B", "Stair Section"],
+    "3d_views": ["{3D}", "Exterior Perspective", "Structure Only"],
+    "drafting_views": ["Typical Wall Detail"],
+    "schedules": ["Door Schedule", "Room Schedule", "Wall Schedule"],
+    "other": ["A101 - Ground Floor Plan", "A201 - Elevations"],
+}
+
+
+def _make_elements():
+    elements = []
+    eid = 2000
+    cats = [
+        ("Walls", "Basic Wall", ["Generic - 8\"", "Exterior - Brick on CMU", "Interior - 4 7/8\" Partition"]),
+        ("Doors", "Single-Flush", ["36\" x 84\"", "32\" x 84\""]),
+        ("Windows", "Fixed", ["36\" x 48\"", "24\" x 72\""]),
+        ("Furniture", "Desk", ["60\" x 30\"", "72\" x 36\""]),
+        ("Floors", "Floor", ["Generic 12\"", "Wood Joist 10\" - Wood Finish"]),
+        ("Rooms", "Room", ["Room"]),
+        ("Columns", "Rectangular Column", ["24\" x 24\""]),
+        ("Plumbing Fixtures", "Sink", ["Kitchen - Double", "Lavatory"]),
+    ]
+    marks = iter(range(1, 500))
+    for cat, family, types in cats:
+        count = {"Walls": 14, "Doors": 9, "Windows": 11, "Furniture": 7, "Floors": 3, "Rooms": 6, "Columns": 8, "Plumbing Fixtures": 4}[cat]
+        for i in range(count):
+            eid += 1
+            level = LEVELS[1 + (i % 2)]
+            type_name = types[i % len(types)]
+            elements.append(
+                {
+                    "element_id": eid,
+                    "name": type_name,
+                    "category": cat,
+                    "category_id": -2000000 - len(cat),
+                    "type_name": type_name,
+                    "family_name": family,
+                    "level": level["name"],
+                    "level_id": level["id"],
+                    "parameters": {
+                        "Comments": "",
+                        "Mark": str(next(marks)),
+                        "Phase Created": "New Construction",
+                        "Level": level["name"],
+                    },
+                }
+            )
+    return elements
+
+
+class DemoState:
+    def __init__(self):
+        self.elements = _make_elements()
+        self.selection = [self.elements[0]["element_id"], self.elements[1]["element_id"]]
+        self.active_view = "Level 1"
+        self.title = "Demo Tower.rvt"
+        self.cloud = {"region": "US", "project_guid": "b1f2c3d4-0000-4000-8000-00000000c10d",
+                      "model_guid": "9e8d7c6b-0000-4000-8000-00000000de10"}
+        self.file_path = ""
+
+    def find(self, element_id):
+        for e in self.elements:
+            if e["element_id"] == int(element_id):
+                return e
+        return None
+
+    def summary(self, e):
+        return {k: e[k] for k in ("element_id", "name", "category", "type_name", "level")}
+
+    def info(self, e):
+        params = [
+            {"name": k, "value": v, "storage_type": "String", "is_read_only": k in ("Level", "Phase Created")}
+            for k, v in sorted(e["parameters"].items())
+        ]
+        params += [
+            {"name": "Area", "value": "132 SF", "storage_type": "Double", "is_read_only": True},
+            {"name": "Volume", "value": "88.0 CF", "storage_type": "Double", "is_read_only": True},
+            {"name": "Unconnected Height", "value": "10' 0\"", "storage_type": "Double", "is_read_only": False},
+        ]
+        out = self.summary(e)
+        out.update(
+            {
+                "status": "success",
+                "bounding_box": {"min": [0, 0, 0], "max": [12.5, 0.67, 10]},
+                "parameters": params,
+                "type_parameters": [
+                    {"name": "Width", "value": "0' 8\"", "storage_type": "Double", "is_read_only": True},
+                    {"name": "Function", "value": "Exterior", "storage_type": "Integer", "is_read_only": True},
+                    {"name": "Type Mark", "value": "W1", "storage_type": "String", "is_read_only": False},
+                ],
+            }
+        )
+        return out
+
+
+STATE = DemoState()
+
+
+class DemoHandler(BaseHTTPRequestHandler):
+    server_version = "DemoRevitRoutes/1.0"
+
+    def log_message(self, fmt, *args):  # keep the console quiet
+        pass
+
+    def _send(self, payload, status=200):
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _body(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        if not length:
+            return {}
+        try:
+            return json.loads(self.rfile.read(length).decode("utf-8"))
+        except Exception:
+            return {}
+
+    def _path(self):
+        path = self.path.split("?")[0]
+        prefix = "/revit_mcp"
+        return path[len(prefix):] if path.startswith(prefix) else path
+
+    def do_GET(self):
+        path = self._path()
+        if path == "/status/":
+            return self._send({"status": "active", "health": "healthy", "revit_available": True,
+                               "document_title": STATE.title, "revit_version": "Autodesk Revit 2025 (demo)",
+                               "api_name": "revit_mcp"})
+        if path == "/model_info/":
+            counts = {}
+            for e in STATE.elements:
+                counts[e["category"].replace(" ", "_")] = counts.get(e["category"].replace(" ", "_"), 0) + 1
+            rooms = [e for e in STATE.elements if e["category"] == "Rooms"]
+            return self._send({
+                "status": "success",
+                "project_info": {"name": "Demo Tower", "number": "2025-014", "client": "Spatial BIM", "file_name": STATE.title},
+                "element_summary": {"total_elements": len(STATE.elements), "by_category": counts},
+                "model_health": {"total_warnings": 7, "critical_warnings": 1, "unplaced_rooms": 1},
+                "spatial_organization": {
+                    "levels": [{"name": l["name"], "elevation": l["elevation"]} for l in LEVELS],
+                    "rooms": [{"name": n, "number": str(101 + i), "level": r["level"], "is_placed": i != 5, "area": 120 + 17 * i}
+                              for i, (n, r) in enumerate(zip(["Lobby", "Office", "Meeting", "Kitchen", "Storage", "Unplaced"], rooms))],
+                    "room_count": len(rooms),
+                },
+                "documentation": {"total_views": 24, "view_breakdown": {"floor_plans": 6, "elevations": 4, "sections": 3, "3d_views": 3, "schedules": 3}, "sheets_count": 2},
+                "linked_models": {"count": 1, "models": [{"name": "Demo Tower - Structure.rvt", "status": "Loaded", "is_loaded": True, "is_pinned": True}]},
+            })
+        if path == "/document_info/":
+            return self._send({
+                "status": "success", "document_title": STATE.title, "file_path": STATE.file_path,
+                "is_workshared": bool(STATE.cloud), "is_cloud": bool(STATE.cloud), "is_detached": False,
+                "is_family": False, "cloud": STATE.cloud, "central_path": None,
+                "username": "demo-user", "revit_version": "Autodesk Revit 2025 (demo)"})
+        if path == "/list_levels/":
+            return self._send({"status": "success", "levels": LEVELS, "total_levels": len(LEVELS)})
+        if path == "/list_views/":
+            total = sum(len(v) for v in VIEWS.values())
+            return self._send({"status": "success", "views_by_type": VIEWS, "total_exportable_views": total})
+        if path == "/current_view_info/":
+            return self._send({"status": "success", "view_info": {
+                "view_name": STATE.active_view, "view_type": "FloorPlan", "view_id": 7001, "is_template": False,
+                "scale": 96, "crop_box_active": False, "view_family_type": "Floor Plan", "detail_level": "Medium", "discipline": "Architectural"}})
+        if path.startswith("/get_view/"):
+            name = unquote(path[len("/get_view/"):])
+            all_names = [n for group in VIEWS.values() for n in group]
+            if name not in all_names:
+                return self._send({"error": "View '{}' not found".format(name), "available_views": all_names[:20]}, 404)
+            kind = "3d" if name in VIEWS["3d_views"] else "section" if name in VIEWS["sections"] + VIEWS["elevations"] else "plan"
+            png = draw_plan(name, kind)
+            return self._send({"image_data": base64.b64encode(png).decode("ascii"), "content_type": "image/png",
+                               "view_name": name, "file_size_bytes": len(png), "export_success": True})
+        if path == "/selected_elements/":
+            els = [STATE.summary(e) for e in STATE.elements if e["element_id"] in STATE.selection]
+            return self._send({"status": "success", "count": len(els), "elements": els})
+        if path.startswith("/element_info/"):
+            e = STATE.find(path[len("/element_info/"):])
+            if not e:
+                return self._send({"error": "Element not found"}, 404)
+            return self._send(STATE.info(e))
+        if path == "/list_family_categories/":
+            cats = {}
+            for e in STATE.elements:
+                cats[e["category"]] = cats.get(e["category"], 0) + 1
+            return self._send({"status": "success", "categories": cats, "total_categories": len(cats)})
+        return self._send({"error": "Unknown route {}".format(path)}, 404)
+
+    def do_POST(self):
+        path = self._path()
+        data = self._body()
+        if path == "/current_view_elements/":
+            limit = int(data.get("limit", 5000))
+            counts = {}
+            for e in STATE.elements:
+                counts[e["category"]] = counts.get(e["category"], 0) + 1
+            els = []
+            for e in STATE.elements[:limit]:
+                row = {"element_id": e["element_id"], "name": e["name"], "category": e["category"], "category_id": e["category_id"]}
+                if data.get("include_levels"):
+                    row["level"], row["level_id"] = e["level"], e["level_id"]
+                els.append(row)
+            return self._send({"status": "success", "view_name": STATE.active_view, "view_id": 7001,
+                               "total_elements": len(STATE.elements), "returned_elements": len(els), "limit": limit,
+                               "truncated": len(els) < len(STATE.elements), "elements": els, "category_counts": counts})
+        if path == "/select_elements/":
+            STATE.selection = [int(i) for i in data.get("element_ids", [])]
+            return self._send({"status": "success", "message": "Selected {} element(s)".format(len(STATE.selection)), "selected_count": len(STATE.selection)})
+        if path == "/set_parameter/":
+            results = []
+            for raw in data.get("element_ids", []):
+                e = STATE.find(raw)
+                if not e:
+                    results.append({"element_id": raw, "success": False, "error": "Element not found"})
+                    continue
+                name = data.get("parameter_name")
+                if name in ("Level", "Phase Created"):
+                    results.append({"element_id": raw, "success": False, "error": "Parameter is read-only"})
+                    continue
+                e["parameters"][name] = data.get("value")
+                results.append({"element_id": raw, "success": True, "new_value": data.get("value")})
+            ok = sum(1 for r in results if r["success"])
+            return self._send({"status": "success" if ok else "error", "parameter_name": data.get("parameter_name"),
+                               "message": "Updated '{}' on {} of {} element(s)".format(data.get("parameter_name"), ok, len(results)),
+                               "results": results}, 200 if ok else 400)
+        if path == "/delete_elements/":
+            ids = {int(i) for i in data.get("element_ids", [])}
+            before = len(STATE.elements)
+            STATE.elements = [e for e in STATE.elements if e["element_id"] not in ids]
+            STATE.selection = [i for i in STATE.selection if i not in ids]
+            return self._send({"status": "success", "deleted_count": before - len(STATE.elements),
+                               "message": "Deleted {} element(s) (including dependents)".format(before - len(STATE.elements))})
+        if path == "/activate_view/":
+            name = data.get("view_name")
+            all_names = [n for group in VIEWS.values() for n in group]
+            if name not in all_names:
+                return self._send({"error": "View not found"}, 404)
+            STATE.active_view = name
+            return self._send({"status": "success", "message": "Activated view '{}'".format(name), "view_name": name, "view_id": 7001})
+        if path == "/open_document/":
+            cloud = data.get("cloud") or {}
+            if cloud.get("model_guid"):
+                STATE.title = "Cloud Model {}.rvt".format(cloud["model_guid"][:4].upper())
+                STATE.cloud = dict(cloud)
+                STATE.file_path = ""
+                return self._send({"status": "success", "document_title": STATE.title, "is_workshared": True,
+                                   "is_cloud": True, "cloud": cloud, "message": "Cloud model opened (demo)."})
+            if data.get("file_path"):
+                STATE.title = data["file_path"].replace("\\", "/").split("/")[-1]
+                STATE.cloud = None
+                STATE.file_path = data["file_path"]
+                return self._send({"status": "success", "document_title": STATE.title, "file_path": data["file_path"],
+                                   "is_workshared": False, "is_cloud": False, "message": "Document opened (demo)."})
+            return self._send({"error": "Provide file_path or cloud GUIDs"}, 400)
+        if path == "/save_document/":
+            return self._send({"status": "success", "message": "Document saved (demo)", "file_path": "C:\\Projects\\Demo Tower.rvt"})
+        if path == "/sync_with_central/":
+            return self._send({"status": "success", "message": "Synchronized with central (demo): {}".format(data.get("comment", ""))})
+        if path == "/execute_code/":
+            return self._send({"status": "success", "description": data.get("description", ""),
+                               "output": "Demo mode: code is not executed.\n{} characters received.".format(len(data.get("code", ""))),
+                               "code_executed": data.get("code", "")})
+        if path == "/list_families/":
+            needle = (data.get("contains") or "").lower()
+            seen, fams = set(), []
+            for e in STATE.elements:
+                key = (e["family_name"], e["type_name"])
+                if key in seen:
+                    continue
+                if needle and needle not in e["family_name"].lower() and needle not in e["type_name"].lower():
+                    continue
+                seen.add(key)
+                fams.append({"family_name": e["family_name"], "type_name": e["type_name"], "category": e["category"], "is_active": True})
+            return self._send({"status": "success", "families": fams[: int(data.get("limit", 50))], "count": len(fams), "filtered_by": data.get("contains")})
+        if path == "/place_family/":
+            return self._send({"status": "success", "message": "Placed {} (demo)".format(data.get("family_name")), "element_id": 9999})
+        if path in ("/color_splash/", "/clear_colors/"):
+            return self._send({"status": "success", "message": "Colors updated (demo)"})
+        return self._send({"error": "Unknown route {}".format(path)}, 404)
+
+
+def start_demo_revit(port=None):
+    """Start the fake Routes server on a background thread; returns its port.
+
+    Prefers pyRevit's default port (48884) so instance discovery sees it,
+    falling back to a free port if that one is taken.
+    """
+    candidates = [port] if port is not None else [48884, 0]
+    server = None
+    for candidate in candidates:
+        try:
+            server = ThreadingHTTPServer(("127.0.0.1", candidate), DemoHandler)
+            break
+        except OSError:
+            continue
+    if server is None:
+        raise RuntimeError("Could not bind the demo Revit server")
+    thread = threading.Thread(target=server.serve_forever, name="demo-revit", daemon=True)
+    thread.start()
+    return server.server_address[1]
+
+
+if __name__ == "__main__":
+    chosen = start_demo_revit(48884)
+    print("Demo Revit Routes listening on http://127.0.0.1:{}/revit_mcp/status/".format(chosen))
+    threading.Event().wait()
+
+
+# ---- scripted assistant for demo mode --------------------------------------------
+
+
+class DemoAssistant:
+    """Stands in for the Claude assistant in --demo mode.
+
+    It runs the real MCP tools against the fake Revit so the phone shows
+    genuine tool events and images, but the replies are canned: no API key
+    is needed to try the app.
+    """
+
+    def __init__(self, mcp_server):
+        self.mcp = mcp_server
+        self.model = "demo (scripted, no Claude API)"
+        self._ids = {}
+
+    def info(self):
+        return {"available": True, "model": self.model, "effort": "n/a", "reason": None,
+                "demo": True}
+
+    def conversation(self, conversation_id):
+        return conversation_id or "demo-conversation"
+
+    def reset(self, conversation_id):
+        return None
+
+    async def _tool(self, name, arguments):
+        import asyncio
+        import uuid
+
+        from .assistant import _mcp_result_blocks, call_tool_offline
+
+        tool_id = "demo_" + uuid.uuid4().hex[:8]
+        yield {"type": "tool_use", "id": tool_id, "name": name, "input": arguments}
+        await asyncio.sleep(0.4)
+        try:
+            blocks = _mcp_result_blocks(await call_tool_offline(self.mcp, name, arguments))
+            is_error = False
+        except Exception as exc:  # pragma: no cover - defensive
+            blocks, is_error = [{"type": "text", "text": str(exc)}], True
+        for part in blocks:
+            if part["type"] == "image":
+                yield {"type": "image", "tool_use_id": tool_id, "media_type": part["source"]["media_type"],
+                       "data": part["source"]["data"]}
+            else:
+                yield {"type": "tool_result", "tool_use_id": tool_id, "name": name,
+                       "text": part["text"][:4000], "is_error": is_error}
+
+    async def run(self, conversation_id, user_text):
+        import asyncio
+
+        yield {"type": "conversation", "conversation_id": self.conversation(conversation_id)}
+        text = user_text.lower()
+
+        async def say(message):
+            for word in message.split(" "):
+                yield {"type": "text_delta", "text": word + " "}
+                await asyncio.sleep(0.02)
+            yield {"type": "text", "text": message}
+
+        if "select" in text and "comment" not in text:
+            async for ev in self._tool("get_selected_elements", {}):
+                yield ev
+            async for ev in say("Two walls are selected in Revit right now: #2001 (Generic - 8\", Level 1) "
+                                "and #2002 (Exterior - Brick on CMU, Level 2). Want me to change anything on them?"):
+                yield ev
+        elif "comment" in text or "set " in text:
+            async for ev in self._tool("get_selected_elements", {}):
+                yield ev
+            async for ev in self._tool("set_element_parameter",
+                                       {"element_ids": [2001, 2002], "parameter_name": "Comments", "value": "Reviewed"}):
+                yield ev
+            async for ev in say("Done. Comments is now \"Reviewed\" on both selected walls (#2001 and #2002)."):
+                yield ev
+        elif "warning" in text or "health" in text:
+            async for ev in self._tool("get_revit_model_info", {}):
+                yield ev
+            async for ev in say("The model has 7 warnings, 1 of them an error, and 1 unplaced room. "
+                                "Ask me to list them if you want the details."):
+                yield ev
+        elif "door" in text:
+            async for ev in self._tool("get_current_view_elements", {"limit": 500, "include_levels": True}):
+                yield ev
+            async for ev in say("There are 9 doors in the model; the Level 1 ones are marks 15, 17, 19, 21 and 23 "
+                                "(all 36\" x 84\" and 32\" x 84\" Single-Flush)."):
+                yield ev
+        else:
+            async for ev in self._tool("get_current_view_info", {}):
+                yield ev
+            async for ev in self._tool("get_revit_view", {"view_name": "Level 1"}):
+                yield ev
+            async for ev in say("Here is the active view, Level 1 (floor plan, 1:96). "
+                                "Tap the image to zoom, or ask me to switch to another view."):
+                yield ev
+        yield {"type": "done"}

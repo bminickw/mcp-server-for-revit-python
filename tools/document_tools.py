@@ -11,27 +11,61 @@ def register_document_tools(mcp, revit_get, revit_post):
     @mcp.tool()
     async def open_document(
         ctx: Context,
-        file_path: str,
+        file_path: str = None,
         detach: bool = False,
         audit: bool = False,
+        project_guid: str = None,
+        model_guid: str = None,
+        region: str = "US",
+        close_worksets: bool = False,
     ) -> str:
-        """Open a Revit document file in the running Revit instance.
+        """Open a Revit document in the running Revit instance.
 
-        Supports workshared (central) files with options to detach from
-        central or audit the file on open.
+        Opens a local/network/Revit Server file by path, or a BIM 360 /
+        Autodesk Construction Cloud worksharing model by its project and model
+        GUIDs (get them from get_document_info while the model is open, or from
+        the ACC web URL). Revit must be signed in to an Autodesk account with
+        access to the project.
 
         Args:
-            file_path: Absolute path to a .rvt, .rfa, or .rte file.
+            file_path: Absolute path to a .rvt, .rfa, or .rte file (omit for cloud models).
             detach: If True, open detached from central (workshared files only).
                     Preserves worksets but severs the link to the central model.
             audit: If True, audit the file on open to check for corruption.
+            project_guid: Cloud project GUID (with model_guid, instead of file_path).
+            model_guid: Cloud model GUID.
+            region: Cloud region: "US" (default), "EMEA", "AUS" or "APAC".
+            close_worksets: Open with all worksets closed (faster first open).
         """
         data = {
-            "file_path": file_path,
+            "file_path": file_path or "",
             "detach": detach,
             "audit": audit,
         }
-        response = await revit_post("/open_document/", data, ctx, timeout=120.0)
+        if project_guid and model_guid:
+            data["cloud"] = {
+                "region": region or "US",
+                "project_guid": project_guid,
+                "model_guid": model_guid,
+            }
+        if close_worksets:
+            data["close_worksets"] = True
+        if not data["file_path"] and "cloud" not in data:
+            return "Error: provide file_path, or project_guid and model_guid for a cloud model."
+        response = await revit_post("/open_document/", data, ctx, timeout=300.0)
+        return format_response(response)
+
+    @mcp.tool()
+    async def get_document_info(ctx: Context = None) -> str:
+        """Describe the active document: title, file or central path, whether it is
+        workshared, detached, or a cloud (BIM 360 / ACC) model with its region and
+        project/model GUIDs, plus the Revit username and version.
+        """
+        import json
+
+        response = await revit_get("/document_info/", ctx)
+        if isinstance(response, dict) and response.get("status") == "success":
+            return json.dumps(response, indent=2)
         return format_response(response)
 
     @mcp.tool()

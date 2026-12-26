@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+<meta name="theme-color" content="#0b1220">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Revit">
+<title>Revit Remote</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/icon-192.png">
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <img src="/static/icon.svg" alt="" class="brand-icon">
+    <div>
+      <div class="brand-title">Revit Remote</div>
+      <div class="brand-sub" id="doc-title">Connecting…</div>
+    </div>
+  </div>
+  <div class="topbar-actions">
+    <span class="status-pill" id="status-pill"><span class="dot"></span><span id="status-text">…</span></span>
+    <button class="icon-btn" id="btn-settings" aria-label="Settings">⚙︎</button>
+  </div>
+</header>
+
+<main id="main">
+
+  <!-- ================= HOME ================= -->
+  <section class="screen active" id="screen-home">
+    <div class="quick-actions">
+      <button class="qa" data-action="refresh"><span class="qa-icon">⟳</span>Refresh</button>
+      <button class="qa" data-action="save"><span class="qa-icon">💾</span>Save</button>
+      <button class="qa" data-action="sync"><span class="qa-icon">⇅</span>Sync</button>
+      <button class="qa" data-action="view"><span class="qa-icon">👁</span>Active view</button>
+    </div>
+
+    <div class="card" id="card-connection">
+      <div class="card-title">Workstation</div>
+      <div class="kv" id="connection-kv"><div class="muted">Looking for Revit…</div></div>
+      <div id="instances-row" class="hidden"></div>
+    </div>
+
+    <div class="card" id="card-models">
+      <div class="card-title-row"><div class="card-title">Models</div><button class="link-btn" id="btn-open-model">Open another ›</button></div>
+      <div class="kv" id="document-kv"><div class="muted">—</div></div>
+      <div class="list compact" id="recent-list"></div>
+    </div>
+
+    <div class="card" id="card-view">
+      <div class="card-title-row"><div class="card-title">Active view</div><button class="link-btn" id="btn-open-current">Open image ›</button></div>
+      <div class="kv" id="current-view-kv"><div class="muted">—</div></div>
+    </div>
+
+    <div class="card" id="card-project">
+      <div class="card-title">Project</div>
+      <div class="kv" id="project-kv"><div class="muted">—</div></div>
+    </div>
+
+    <div class="card" id="card-health">
+      <div class="card-title">Model health</div>
+      <div class="stat-row" id="health-stats"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Elements by category</div>
+      <div class="chip-grid" id="category-chips"><div class="muted">—</div></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Levels</div>
+      <div class="list compact" id="levels-list"><div class="muted">—</div></div>
+    </div>
+
+    <div class="card" id="card-links">
+      <div class="card-title">Linked models</div>
+      <div class="list compact" id="links-list"><div class="muted">—</div></div>
+    </div>
+  </section>
+
+  <!-- ================= VIEWS ================= -->
+  <section class="screen" id="screen-views">
+    <div class="search-row">
+      <input type="search" id="views-search" placeholder="Search views…" autocomplete="off">
+      <button class="icon-btn" id="views-refresh" aria-label="Refresh">⟳</button>
+    </div>
+    <div class="chips scroll-x" id="views-filters"></div>
+    <div class="list" id="views-list"><div class="muted pad">Loading views…</div></div>
+  </section>
+
+  <!-- ================= ELEMENTS ================= -->
+  <section class="screen" id="screen-elements">
+    <div class="segmented">
+      <button class="seg active" data-source="view">In active view</button>
+      <button class="seg" data-source="selection">Selected in Revit</button>
+    </div>
+    <div class="search-row">
+      <input type="search" id="elements-search" placeholder="Search name, category, id…" autocomplete="off">
+      <button class="icon-btn" id="elements-refresh" aria-label="Refresh">⟳</button>
+    </div>
+    <div class="chips scroll-x" id="elements-filters"></div>
+    <div class="list-meta muted" id="elements-meta"></div>
+    <div class="list" id="elements-list"><div class="muted pad">Loading…</div></div>
+  </section>
+
+  <!-- ================= CLAUDE ================= -->
+  <section class="screen chat" id="screen-chat">
+    <div class="chat-log" id="chat-log">
+      <div class="chat-empty" id="chat-empty">
+        <img src="/static/icon.svg" alt="" class="chat-empty-icon">
+        <h2>Ask Claude to look at or change the model</h2>
+        <p>Claude runs on your workstation with the same Revit tools, and sends back pictures of what it did.</p>
+        <div class="suggestions">
+          <button class="suggestion">What's selected right now?</button>
+          <button class="suggestion">Show me the active view</button>
+          <button class="suggestion">How many warnings does the model have?</button>
+          <button class="suggestion">List the doors on Level 1 with their marks</button>
+          <button class="suggestion">Set Comments to "Reviewed" on the selected elements</button>
+        </div>
+        <p class="muted small" id="chat-availability"></p>
+      </div>
+    </div>
+    <form class="chat-input" id="chat-form">
+      <button type="button" class="icon-btn" id="chat-new" aria-label="New conversation">＋</button>
+      <textarea id="chat-text" rows="1" placeholder="Message Claude…" enterkeyhint="send"></textarea>
+      <button type="submit" class="send-btn" id="chat-send" aria-label="Send">➤</button>
+    </form>
+  </section>
+
+</main>
+
+<nav class="tabbar">
+  <button class="tab active" data-screen="home"><span class="tab-icon">⌂</span>Home</button>
+  <button class="tab" data-screen="views"><span class="tab-icon">▦</span>Views</button>
+  <button class="tab" data-screen="elements"><span class="tab-icon">◧</span>Elements</button>
+  <button class="tab" data-screen="chat"><span class="tab-icon">✦</span>Claude</button>
+</nav>
+
+<!-- ================= IMAGE VIEWER ================= -->
+<div class="viewer hidden" id="viewer">
+  <div class="viewer-bar">
+    <button class="icon-btn" id="viewer-close" aria-label="Close">✕</button>
+    <div class="viewer-title" id="viewer-title">View</div>
+    <button class="icon-btn" id="viewer-reload" aria-label="Reload">⟳</button>
+  </div>
+  <div class="viewer-stage" id="viewer-stage">
+    <div class="spinner" id="viewer-spinner"></div>
+    <img id="viewer-img" alt="Revit view">
+  </div>
+  <div class="viewer-actions">
+    <button class="btn" id="viewer-activate">Make active in Revit</button>
+    <button class="btn secondary" id="viewer-ask">Ask Claude</button>
+  </div>
+</div>
+
+<!-- ================= BOTTOM SHEET ================= -->
+<div class="sheet-backdrop hidden" id="sheet-backdrop"></div>
+<div class="sheet hidden" id="sheet" role="dialog">
+  <div class="sheet-handle"></div>
+  <div class="sheet-body" id="sheet-body"></div>
+</div>
+
+<!-- ================= PAIR SCREEN ================= -->
+<div class="pair hidden" id="pair">
+  <div class="pair-card">
+    <img src="/static/icon.svg" alt="" class="pair-icon">
+    <h1>Pair this phone</h1>
+    <p>Scan the QR code shown at <code>http://localhost:8787/pair</code> on your workstation, or type the pairing token below.</p>
+    <input type="text" id="pair-token" placeholder="Pairing token" autocapitalize="off" autocomplete="off" spellcheck="false">
+    <button class="btn" id="pair-save">Connect</button>
+    <p class="muted small" id="pair-error"></p>
+  </div>
+</div>
+
+<div class="toast-host" id="toasts"></div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

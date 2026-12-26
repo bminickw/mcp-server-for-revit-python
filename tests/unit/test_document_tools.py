@@ -22,7 +22,7 @@ class TestOpenDocument:
             "/open_document/",
             {"file_path": "C:/test.rvt", "detach": False, "audit": False},
             None,
-            timeout=120.0,
+            timeout=300.0,
         )
 
     async def test_open_detach_flag(self, doc_tools, mock_revit_post):
@@ -84,3 +84,26 @@ class TestSyncWithCentral:
         assert call_data["comment"] == "test"
         assert call_data["compact"] is True
         assert call_data["relinquish_all"] is False
+
+
+class TestOpenCloudDocument:
+    async def test_cloud_guids_build_cloud_payload(self, doc_tools, mock_revit_post):
+        await doc_tools["open_document"](
+            ctx=None, project_guid="{P-GUID}", model_guid="M-GUID", region="EMEA", close_worksets=True
+        )
+        call_data = mock_revit_post.call_args[0][1]
+        assert call_data["file_path"] == ""
+        assert call_data["cloud"] == {"region": "EMEA", "project_guid": "{P-GUID}", "model_guid": "M-GUID"}
+        assert call_data["close_worksets"] is True
+
+    async def test_requires_path_or_guids(self, doc_tools, mock_revit_post):
+        out = await doc_tools["open_document"](ctx=None)
+        assert out.startswith("Error")
+        mock_revit_post.assert_not_called()
+
+    async def test_get_document_info(self, doc_tools, mock_revit_get):
+        mock_revit_get.return_value = {"status": "success", "is_cloud": True,
+                                       "cloud": {"region": "US", "project_guid": "p", "model_guid": "m"}}
+        out = await doc_tools["get_document_info"](ctx=None)
+        mock_revit_get.assert_called_once_with("/document_info/", None)
+        assert '"model_guid": "m"' in out

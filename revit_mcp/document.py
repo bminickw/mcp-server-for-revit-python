@@ -13,8 +13,123 @@ import traceback
 logger = logging.getLogger(__name__)
 
 
+def _cloud_spec(data):
+    """Normalise cloud model identifiers from a request payload, or None."""
+    cloud = data.get("cloud") if isinstance(data.get("cloud"), dict) else {}
+    project_guid = cloud.get("project_guid") or data.get("project_guid")
+    model_guid = cloud.get("model_guid") or data.get("model_guid")
+    if not project_guid or not model_guid:
+        return None
+    region = cloud.get("region") or data.get("region") or "US"
+    return {
+        "region": str(region).strip(),
+        "project_guid": str(project_guid).strip().strip("{}"),
+        "model_guid": str(model_guid).strip().strip("{}"),
+    }
+
+
+def _cloud_region_value(region):
+    """Map 'US'/'EMEA'/... to the ModelPathUtils constants when they exist."""
+    name = (region or "US").upper()
+    constants = {
+        "US": "CloudRegionUS",
+        "EMEA": "CloudRegionEMEA",
+        "EU": "CloudRegionEMEA",
+        "AUS": "CloudRegionAUS",
+        "APAC": "CloudRegionAPAC",
+    }
+    attr = constants.get(name)
+    if attr and hasattr(DB.ModelPathUtils, attr):
+        return getattr(DB.ModelPathUtils, attr)
+    return region
+
+
+def _cloud_model_path(cloud):
+    """Build a cloud ModelPath across Revit API versions."""
+    from System import Guid
+
+    project_guid = Guid(cloud["project_guid"])
+    model_guid = Guid(cloud["model_guid"])
+    try:
+        # Revit 2021+: region-aware overload
+        return DB.ModelPathUtils.ConvertCloudGUIDsToCloudPath(
+            _cloud_region_value(cloud["region"]), project_guid, model_guid
+        )
+    except TypeError:
+        # Revit 2019/2020: US-only overload
+        return DB.ModelPathUtils.ConvertCloudGUIDsToCloudPath(project_guid, model_guid)
+
+
+def _document_identity(doc):
+    """Describe how a document is stored: local file, central file or cloud model."""
+    info = {
+        "file_path": doc.PathName or "",
+        "is_workshared": bool(doc.IsWorkshared),
+        "is_cloud": False,
+        "cloud": None,
+        "central_path": None,
+        "is_detached": False,
+        "is_family": bool(getattr(doc, "IsFamilyDocument", False)),
+    }
+    try:
+        info["is_detached"] = bool(doc.IsDetached)
+    except Exception:
+        pass
+    try:
+        info["is_cloud"] = bool(doc.IsModelInCloud)
+    except Exception:
+        info["is_cloud"] = False
+    if info["is_cloud"]:
+        try:
+            cloud_path = doc.GetCloudModelPath()
+            region = None
+            try:
+                region = cloud_path.Region
+            except Exception:
+                region = None
+            info["cloud"] = {
+                "region": str(region) if region else "US",
+                "project_guid": str(cloud_path.GetProjectGUID()),
+                "model_guid": str(cloud_path.GetModelGUID()),
+            }
+        except Exception as e:
+            logger.warning("Could not read cloud model path: {}".format(e))
+    elif info["is_workshared"]:
+        try:
+            central = doc.GetWorksharingCentralModelPath()
+            if central:
+                info["central_path"] = DB.ModelPathUtils.ConvertModelPathToUserVisiblePath(central)
+        except Exception as e:
+            logger.warning("Could not read central model path: {}".format(e))
+    return info
+
+
 def register_document_routes(api):
     """Register all document management routes with the API."""
+
+    @api.route("/document_info/", methods=["GET"])
+    def document_info(doc):
+        """Describe the active document: title, storage type and cloud identifiers."""
+        try:
+            if not doc:
+                return routes.make_response(
+                    data={"error": "No active Revit document"}, status=503
+                )
+            result = {"status": "success", "document_title": doc.Title if doc.Title else "Untitled"}
+            result.update(_document_identity(doc))
+            try:
+                result["username"] = doc.Application.Username
+            except Exception:
+                result["username"] = None
+            try:
+                result["revit_version"] = revit.HOST_APP.pretty_name
+            except Exception:
+                result["revit_version"] = None
+            return routes.make_response(data=result)
+        except Exception as e:
+            logger.error("Document info failed: {}".format(str(e)))
+            return routes.make_response(data={"error": str(e)}, status=500)
+
 
     @api.route("/open_document/", methods=["POST"])
     def open_document(uidoc, request):
@@ -37,10 +152,16 @@ def register_document_routes(api):
             file_path = data.get("file_path", "")
             detach = data.get("detach", False)
             audit = data.get("audit", False)
+            close_worksets = data.get("close_worksets", False)
+            cloud = _cloud_spec(data)
 
-            if not file_path:
+            if not file_path and not cloud:
                 return routes.make_response(
-                    data={"error": "No file_path provided"}, status=400
+                    data={
+                        "error": "Provide file_path, or cloud model GUIDs "
+                        "(region, project_guid, model_guid)"
+                    },
+                    status=400,
                 )
 
             # Get the Application object via pyRevit HOST_APP
@@ -48,13 +169,34 @@ def register_document_routes(api):
             uiapp = revit.HOST_APP.uiapp
             app = uiapp.Application
 
-            # Convert string path to ModelPath
-            model_path = DB.ModelPathUtils.ConvertUserVisiblePathToModelPath(
-                file_path
-            )
+            if cloud:
+                # BIM 360 / Autodesk Construction Cloud worksharing model.
+                # Revit must be signed in to the Autodesk account that has
+                # access to the project; the model's Revit version must match.
+                model_path = _cloud_model_path(cloud)
+                file_path = "cloud://{}/{}/{}".format(
+                    cloud["region"], cloud["project_guid"], cloud["model_guid"]
+                )
+            else:
+                # Convert string path to ModelPath (local, network or Revit Server)
+                model_path = DB.ModelPathUtils.ConvertUserVisiblePathToModelPath(
+                    file_path
+                )
 
             # Build open options
             open_options = DB.OpenOptions()
+
+            if close_worksets:
+                # Much faster first open over a slow link: nothing is loaded
+                # until worksets are opened in Revit.
+                try:
+                    open_options.SetOpenWorksetsConfiguration(
+                        DB.WorksetConfiguration(
+                            DB.WorksetConfigurationOption.CloseAllWorksets
+                        )
+                    )
+                except Exception as ws_error:
+                    logger.warning("Could not set workset configuration: {}".format(ws_error))
 
             if detach:
                 open_options.DetachFromCentralOption = (
@@ -86,6 +228,7 @@ def register_document_routes(api):
                     "file_path": file_path,
                     "is_workshared": new_doc.IsWorkshared,
                 }
+                result.update(_document_identity(new_doc))
 
                 if detach:
                     result["detached"] = True

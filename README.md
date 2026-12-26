@@ -93,17 +93,21 @@ They never conflict because they serve different roles, speak different protocol
 | `execute_revit_code` | ✅ Implemented | Code Execution | Execute IronPython code directly in Revit context |
 | `list_revit_installations` | ✅ Implemented | Launch & Document | Discover all Revit versions installed on the system |
 | `launch_revit` | ✅ Implemented | Launch & Document | Launch Revit, optionally with a file, and poll for readiness |
-| `open_document` | ✅ Implemented | Launch & Document | Open a document in running Revit (supports detach and audit) |
+| `open_document` | ✅ Implemented | Launch & Document | Open a file or a BIM 360 / ACC cloud model by GUID (supports detach, audit, closed worksets) |
+| `get_document_info` | ✅ Implemented | Launch & Document | Describe the active document: cloud GUIDs, central path, workshared/detached flags |
 | `close_document` | ✅ Implemented | Launch & Document | Close the active document |
 | `save_document` | ✅ Implemented | Launch & Document | Save or Save As the active document |
 | `sync_with_central` | ✅ Implemented | Launch & Document | Synchronize a workshared document with central |
 | `list_revit_instances` | ✅ Implemented | Status & Connectivity | List running Revit instances and their Routes ports |
 | `select_revit_instance` | ✅ Implemented | Status & Connectivity | Pin the server to a specific Revit instance's port |
-| `get_selected_elements` | 🔄 Pending | Selection Management | Get information about currently selected elements |
+| `get_selected_elements` | ✅ Implemented | Selection Management | Get information about currently selected elements |
+| `select_elements` | ✅ Implemented | Selection Management | Select (and zoom to) elements in the Revit UI |
+| `get_element_info` | ✅ Implemented | Element Management | Get an element's instance and type parameters |
+| `set_element_parameter` | ✅ Implemented | Element Management | Set an instance parameter on one or more elements |
+| `activate_view` | ✅ Implemented | View Information | Switch the active view in the Revit UI |
 | `create_line_based_element` | 🔄 Pending | Element Creation | Create line-based elements (walls, beams, pipes) |
 | `create_surface_based_element` | 🔄 Pending | Element Creation | Create surface-based elements (floors, ceilings) |
-| `delete_elements` | 🔄 Pending | Element Management | Delete specified elements from the model |
-| `modify_element` | 🔄 Pending | Element Management | Modify element properties (instance parameters) |
+| `delete_elements` | ✅ Implemented | Element Management | Delete specified elements from the model |
 | `reset_model` | 🔄 Pending | Element Management | Reset model by deleting process model elements |
 | `tag_walls` | 🔄 Pending | Annotation | Tag all walls in the current view |
 | `search_modules` | 🔄 Pending | Integration | Search for available modules/addins |
@@ -114,6 +118,29 @@ They never conflict because they serve different roles, speak different protocol
 
 ![Claude getting a view in the Desktop interface](images/get_view_tool.png)
 
+
+
+## Revit Remote: control Revit from your phone
+
+`remote.py` serves a phone-sized web app (installable to the home screen) that
+runs next to Revit and reuses this server's bridge and tools. From the phone you can
+see the open model (views as images, elements, parameters, warnings), make
+quick changes (edit parameters, select, delete, save, sync, switch views) and
+chat with Claude, which runs the same MCP tools on your workstation and sends
+view images back.
+
+```bash
+uv sync --extra remote     # QR codes + Claude assistant (optional)
+uv run remote.py           # prints a pairing link and QR code
+uv run remote.py --demo    # try the app with a fake Revit, no Revit needed
+```
+
+Pair the phone by scanning the QR code at `http://127.0.0.1:8787/pair` on the
+workstation. Access from outside the LAN is best done over Tailscale or a VPN;
+see [docs/PHONE_APP.md](docs/PHONE_APP.md) for setup, security notes, the
+Claude tab (sign in with `ant auth login` or `ANTHROPIC_API_KEY`) and the API.
+
+![Revit Remote on a phone](images/revit_remote_phone.png)
 
 ## Getting Started
 

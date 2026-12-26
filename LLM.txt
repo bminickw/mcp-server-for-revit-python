@@ -27,7 +27,10 @@ revit-mcp-python/
 │   ├── view_tools.py                         # View export and image tools
 │   ├── family_tools.py                       # Family placement and management tools
 │   ├── colors_tools.py                       # Color splashing tools
-│   └── code_execution_tools.py               # Code execution tools
+│   ├── code_execution_tools.py               # Code execution tools
+│   └── element_tools.py                      # Selection, element info/parameters, delete, activate view
+├── remote.py                                 # Revit Remote: phone web app launcher
+├── revit_remote/                             # Revit Remote server (Starlette), Claude assistant, PWA assets
 ├── revit-mcp-python.extension/               # pyRevit Extension
 │   ├── startup.py                            # Extension entry point - registers all routes
 │   └── revit_mcp/                            # Routes API modules (organized by functionality)
@@ -39,6 +42,8 @@ revit-mcp-python/
 │       └── utils.py                          # Utility functions for IronPython compatibility
 │       └── colors.py                         # Color splashing endpoints
 │       └── code_execution.py                 # Code execution endpoints
+│       └── elements.py                       # Selection, element info, parameters, delete endpoints
+│       └── document.py                       # Open (file or cloud GUIDs), close, save, sync, document info
 ├── requirements.txt                          # Python dependencies
 ├── pyproject.toml                           # Project configuration
 └── README.md                                # Project documentation
