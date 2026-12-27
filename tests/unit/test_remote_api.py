@@ -401,3 +401,18 @@ class TestVisibility:
         assert res.status_code == 200
         assert ("POST", "/view_categories/visibility/", {"category_ids": [-2000011, -2000023], "visible": False}) in calls
         assert client.post("/api/view/categories/visibility", json={"category_ids": []}, headers=auth()).status_code == 400
+
+
+class TestVisibilityInputBounds:
+    def test_non_numeric_view_id_is_400(self, client, calls):
+        res = client.get("/api/links?view_id=abc", headers=auth())
+        assert res.status_code == 400 and "view_id" in res.json()["error"]
+        assert client.get("/api/worksets?view_id=7001", headers=auth()).status_code == 200
+        assert ("POST", "/worksets/", {"view_id": 7001}) in calls
+
+    def test_duplicate_ids_collapse_and_too_many_is_400(self, client, calls):
+        res = client.post("/api/view/categories/visibility", json={"category_ids": [-1, -1, -2, -1], "visible": False}, headers=auth())
+        assert res.status_code == 200
+        assert ("POST", "/view_categories/visibility/", {"category_ids": [-1, -2], "visible": False}) in calls
+        res = client.post("/api/links/load", json={"link_ids": list(range(1001))}, headers=auth())
+        assert res.status_code == 400 and "at most 1000" in res.json()["error"]

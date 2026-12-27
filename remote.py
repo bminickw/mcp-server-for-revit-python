@@ -104,6 +104,12 @@ def main(argv=None) -> int:
               "Stop it, or start this one with --port <other>.".format(args.port, args.host), flush=True)
         return 2
 
+    if args.demo_elements is not None:
+        if args.demo_elements < 1:
+            parser.error("--demo-elements must be a positive number")
+        if not args.demo:
+            parser.error("--demo-elements only makes sense together with --demo")
+
     import uvicorn
 
     demo_server = None

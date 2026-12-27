@@ -331,6 +331,8 @@ class DemoState:
                 name = names[idx] if 0 <= idx < len(names) else None
             except (TypeError, ValueError):
                 name = None
+            if not name:
+                return None  # an id that names no view is an error, like Revit's 404
         if not name:
             name = self.active_view
         return name if name in [n for group in VIEWS.values() for n in group] else None
@@ -929,7 +931,17 @@ class DemoAssistant:
                     break
         # "close the MEP workset" / "open workset structure" are commands; "which worksets are open?" is a question
         ws_cmd = _re.search(r"\b(close|open)\s+(?:the\s+)?(?:\S.*?\s+)?workset", text) if "workset" in text else None
-        if cat_row is not None:
+        # "show me Level 2" / "open the south elevation": a view named in the message wins
+        all_views = [n for group in VIEWS.values() for n in group]
+        named_view = next((n for n in sorted(all_views, key=len, reverse=True) if n.lower() in text), None)
+        if named_view and cat_row is None and not _re.search(r"select|delete|comment|set |workset|filter|link", text):
+            async for ev in self._tool("activate_view", {"view_name": named_view}):
+                yield ev
+            async for ev in self._tool("get_revit_view", {"view_name": named_view}):
+                yield ev
+            async for ev in say("Here is {}. It is now the active view in Revit; tap the image to zoom.".format(named_view)):
+                yield ev
+        elif cat_row is not None:
             visible = cat_match.group(1) in ("show", "turn on")
             async for ev in self._tool("set_category_visibility", {"category_ids": [cat_row["category_id"]], "visible": visible, "view_name": STATE.active_view}):
                 yield ev

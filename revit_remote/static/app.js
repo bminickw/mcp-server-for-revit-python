@@ -599,12 +599,12 @@
     openSheet(`
       <h2>Visibility</h2>
       <div class="sub" id="vis-sub">${esc(viewName)}</div>
-      <div class="chips scroll-x" id="vis-tabs">${VIS_TABS.map(([k, l]) => `<button class="chip ${vis.tab === k ? "active" : ""}" data-vt="${k}">${l}</button>`).join("")}</div>
+      <div class="chips scroll-x" id="vis-tabs" role="tablist" aria-label="Visibility">${VIS_TABS.map(([k, l]) => `<button class="chip ${vis.tab === k ? "active" : ""}" role="tab" aria-selected="${vis.tab === k ? "true" : "false"}" data-vt="${k}">${l}</button>`).join("")}</div>
       <div id="vis-body"><div class="skeleton"></div><div class="skeleton" style="width:60%"></div></div>
     `);
     $$("[data-vt]", $("#vis-tabs")).forEach((b) => b.addEventListener("click", () => {
       vis.tab = b.dataset.vt; vis.search = "";
-      $$("[data-vt]", $("#vis-tabs")).forEach((x) => x.classList.toggle("active", x === b));
+      $$("[data-vt]", $("#vis-tabs")).forEach((x) => { x.classList.toggle("active", x === b); x.setAttribute("aria-selected", x === b ? "true" : "false"); });
       loadVisTab();
     }));
     loadVisTab();
@@ -612,7 +612,7 @@
 
   document.addEventListener("visibilitychange", () => {
     // Not while a change is in flight, and not over the unload confirmation.
-    if (document.visibilityState === "visible" && visOpen() && $("#vis-tabs") && !vis.busy && !$("#vcf-yes")) loadVisTab();
+    if (document.visibilityState === "visible" && visOpen() && $("#vis-tabs") && !vis.busy && !$("#vcf-yes")) loadVisTab({ silent: true });
   });
 
   function visEndpoint(tab) {
@@ -622,16 +622,21 @@
     return "/api/view/categories";
   }
 
-  async function loadVisTab() {
+  async function loadVisTab(opts) {
     const tab = vis.tab, view = vis.view;
-    visSetBody(`<div class="skeleton"></div><div class="skeleton" style="width:60%"></div>`);
+    const silent = !!(opts && opts.silent);  // a background refresh: keep the current list on failure
+    if (!silent) visSetBody(`<div class="skeleton"></div><div class="skeleton" style="width:60%"></div>`);
     try {
       const r = await api(visEndpoint(tab) + "?view_name=" + encodeURIComponent(view));
       if (vis.tab !== tab || vis.view !== view || !visOpen()) return;
       vis.data[tab === "annotation" ? "model" : tab] = r;
       if (tab === "model" || tab === "annotation") vis.data.categories = r;
       renderVisTab();
-    } catch (e) { if (vis.tab === tab && visOpen()) visSetBody(`<p class="sub">${esc(e.message)}</p>`); }
+    } catch (e) {
+      if (vis.tab !== tab || !visOpen()) return;
+      if (silent) toast("Could not refresh: " + e.message, "bad");
+      else visSetBody(`<p class="sub">${esc(e.message)}</p>`);
+    }
   }
 
   function renderVisTab() {
