@@ -589,7 +589,9 @@
     return `<div class="tri" ${attrs}>` + [["visible", "Show"], ["hidden", "Hide"], ["default", "Auto"]].map(([v, l]) =>
       `<button type="button" class="${value === v ? "active" : ""}" data-v="${v}">${l}</button>`).join("") + `</div>`;
   }
-  function visSetBody(html) { $("#vis-body").innerHTML = html; }
+  // The sheet may have been closed or replaced while a request was in flight.
+  function visOpen() { return !!$("#vis-body") && !$("#sheet").classList.contains("hidden"); }
+  function visSetBody(html) { const b = $("#vis-body"); if (b) b.innerHTML = html; }
   function visNote(text) { return `<p class="sub vis-note">${esc(text)}</p>`; }
 
   function openVisibility(viewName, tab) {
@@ -609,7 +611,8 @@
   }
 
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && $("#vis-tabs") && !$("#sheet").classList.contains("hidden") && !vis.busy) loadVisTab();
+    // Not while a change is in flight, and not over the unload confirmation.
+    if (document.visibilityState === "visible" && visOpen() && $("#vis-tabs") && !vis.busy && !$("#vcf-yes")) loadVisTab();
   });
 
   function visEndpoint(tab) {
@@ -624,11 +627,11 @@
     visSetBody(`<div class="skeleton"></div><div class="skeleton" style="width:60%"></div>`);
     try {
       const r = await api(visEndpoint(tab) + "?view_name=" + encodeURIComponent(view));
-      if (vis.tab !== tab || vis.view !== view) return;
+      if (vis.tab !== tab || vis.view !== view || !visOpen()) return;
       vis.data[tab === "annotation" ? "model" : tab] = r;
       if (tab === "model" || tab === "annotation") vis.data.categories = r;
       renderVisTab();
-    } catch (e) { if (vis.tab === tab) visSetBody(`<p class="sub">${esc(e.message)}</p>`); }
+    } catch (e) { if (vis.tab === tab && visOpen()) visSetBody(`<p class="sub">${esc(e.message)}</p>`); }
   }
 
   function renderVisTab() {
@@ -645,7 +648,7 @@
     try {
       const r = await api(path, { method: "POST", body: Object.assign({ view_name: vis.view }, body) });
       apply(r);
-      renderVisTab();
+      if (visOpen()) renderVisTab();
       if (r.errors && r.errors.length) {
         // Revit did part of it: say what it refused, not just what it did.
         const first = r.errors[0].error || "could not be changed";

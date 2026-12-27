@@ -291,7 +291,8 @@ def _link_rows(doc, view):
                 except Exception:
                     row["hidden_in_view"] = None
                 try:
-                    row["visible_in_view"] = not inst.IsHidden(view) and not view.GetCategoryHidden(
+                    # An unloaded link draws nothing, whatever the view says.
+                    row["visible_in_view"] = bool(loaded) and not inst.IsHidden(view) and not view.GetCategoryHidden(
                         DB.ElementId(DB.BuiltInCategory.OST_RvtLinks)
                     )
                 except Exception:
