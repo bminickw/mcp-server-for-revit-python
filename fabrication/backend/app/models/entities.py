@@ -400,7 +400,7 @@ class StageEvent(TimestampMixin, Base):
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     spool_id: Mapped[str] = mapped_column(ForeignKey("spools.id", ondelete="CASCADE"), index=True)
-    stage_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workflow_stages.id"), nullable=True)
+    stage_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workflow_stages.id", ondelete="SET NULL"), nullable=True)
     action: Mapped[StageEventAction] = mapped_column(Enum(StageEventAction))
     user_id: Mapped[Optional[str]] = mapped_column(ForeignKey("users.id"), nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
@@ -434,6 +434,14 @@ class Cut(TimestampMixin, Base):
     spool: Mapped["Spool"] = relationship(back_populates="cuts")
     item: Mapped[Optional["SpoolItem"]] = relationship(back_populates="cuts")
     cut_by: Mapped[Optional["User"]] = relationship()
+
+    @property
+    def spool_name(self) -> str:
+        return self.spool.name
+
+    @property
+    def package_name(self) -> str:
+        return self.spool.package.name
 
 
 class Joint(TimestampMixin, Base):
@@ -469,12 +477,12 @@ class QCInspection(TimestampMixin, Base):
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     spool_id: Mapped[str] = mapped_column(ForeignKey("spools.id", ondelete="CASCADE"), index=True)
-    stage_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workflow_stages.id"), nullable=True)
+    stage_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workflow_stages.id", ondelete="SET NULL"), nullable=True)
     inspector_id: Mapped[Optional[str]] = mapped_column(ForeignKey("users.id"), nullable=True)
     result: Mapped[QCResult] = mapped_column(Enum(QCResult))
     checklist: Mapped[list] = mapped_column(JSON, default=list)   # [{item, ok, note}]
     defects: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    rework_stage_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workflow_stages.id"), nullable=True)
+    rework_stage_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workflow_stages.id", ondelete="SET NULL"), nullable=True)
     photos: Mapped[list] = mapped_column(JSON, default=list)
     inspected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -493,7 +501,7 @@ class TimeEntry(TimestampMixin, Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     spool_id: Mapped[str] = mapped_column(ForeignKey("spools.id", ondelete="CASCADE"), index=True)
-    stage_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workflow_stages.id"), nullable=True)
+    stage_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workflow_stages.id", ondelete="SET NULL"), nullable=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     minutes: Mapped[Optional[float]] = mapped_column(Float, nullable=True)

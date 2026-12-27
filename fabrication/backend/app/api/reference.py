@@ -1,13 +1,13 @@
 """Settings endpoints: material types, workflows, rules, parameter mappings."""
 
-from typing import List
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..core.database import get_db
-from ..models import MaterialType, ParameterMapping, Project, User, WorkflowRule, WorkflowStage, WorkflowTemplate
+from ..models import MaterialType, ParameterMapping, Project, Spool, StageEvent, User, WorkflowRule, WorkflowStage, WorkflowTemplate
 from ..schemas.reference import (
     MaterialTypeCreate, MaterialTypeOut, MaterialTypeUpdate,
     ParameterMappingCreate, ParameterMappingOut, ParameterMappingUpdate,
@@ -68,10 +68,23 @@ def _clear_default(db: Session, keep: WorkflowTemplate) -> None:
             other.is_default = False
 
 
+def _validate_stages(stages: list) -> None:
+    """A workflow needs at least one stage and unique, non-blank stage codes."""
+    if not stages:
+        raise HTTPException(status_code=422, detail="A workflow needs at least one stage")
+    codes = [(s["code"] if isinstance(s, dict) else s.code).strip().upper() for s in stages]
+    if any(not c for c in codes):
+        raise HTTPException(status_code=422, detail="Every stage needs a code")
+    dupes = sorted({c for c in codes if codes.count(c) > 1})
+    if dupes:
+        raise HTTPException(status_code=422, detail=f"Duplicate stage code(s): {', '.join(dupes)}")
+
+
 @router.post("/workflows", response_model=WorkflowOut, status_code=201)
 def create_workflow(body: WorkflowCreate, db: Session = Depends(get_db), _: User = Depends(require_office)):
     if db.scalars(select(WorkflowTemplate).where(WorkflowTemplate.name == body.name)).first():
         raise HTTPException(status_code=409, detail="Workflow name already exists")
+    _validate_stages(body.stages)
     wf = WorkflowTemplate(name=body.name, description=body.description, is_default=body.is_default,
                           is_active=body.is_active)
     for st in body.stages:
@@ -92,9 +105,27 @@ def update_workflow(wf_id: str, body: WorkflowUpdate, db: Session = Depends(get_
         raise HTTPException(status_code=404, detail="Workflow not found")
     data = body.model_dump(exclude_unset=True)
     stages = data.pop("stages", None)
+    if "name" in data and data["name"] != wf.name and db.scalars(
+            select(WorkflowTemplate).where(WorkflowTemplate.name == data["name"])).first():
+        raise HTTPException(status_code=409, detail="Workflow name already exists")
     for k, v in data.items():
         setattr(wf, k, v)
     if stages is not None:
+        _validate_stages(stages)
+        for st in stages:
+            st["code"] = st["code"].strip().upper()
+            if st.get("station") is not None:
+                st["station"] = st["station"].strip() or None
+        new_codes = {st["code"] for st in stages}
+        for s in wf.stages:
+            if s.code not in new_codes:
+                n = db.scalar(select(func.count()).select_from(Spool).where(Spool.current_stage_id == s.id)) or 0
+                if n:
+                    raise HTTPException(status_code=409, detail=f"Cannot remove stage '{s.name}': {n} spool(s) are currently at it. Move or finish them first, or keep the stage code.")
+                # keep the stage name readable in travelers after the stage row is gone
+                for ev in db.scalars(select(StageEvent).where(StageEvent.stage_id == s.id)).all():
+                    ev.data = {**(ev.data or {}), "stage_name": s.name}
+                db.flush()
         # Replace stage list.  Existing stages with the same code keep their id so
         # spools currently sitting on them are not orphaned.
         # sequences must be unique: park existing ones first to avoid transient collisions
@@ -178,8 +209,21 @@ def export_mappings(db: Session = Depends(get_db), _: User = Depends(get_current
     ]}
 
 
+def _check_target(db: Session, target: str, exclude_id: Optional[str] = None) -> str:
+    target = target.strip()
+    if not any(target.startswith(p) for p in ("package.", "spool.", "item.")) or target.endswith("."):
+        raise HTTPException(status_code=422, detail="Target must start with package., spool. or item. (e.g. item.attrs.heat_number)")
+    q = select(ParameterMapping).where(ParameterMapping.target_field == target)
+    if exclude_id:
+        q = q.where(ParameterMapping.id != exclude_id)
+    if db.scalars(q).first():
+        raise HTTPException(status_code=409, detail=f"A mapping for {target} already exists")
+    return target
+
+
 @router.post("/parameter-mappings", response_model=ParameterMappingOut, status_code=201)
 def create_mapping(body: ParameterMappingCreate, db: Session = Depends(get_db), _: User = Depends(require_office)):
+    body.target_field = _check_target(db, body.target_field)
     m = ParameterMapping(**body.model_dump())
     db.add(m)
     db.commit()
@@ -193,6 +237,8 @@ def update_mapping(m_id: str, body: ParameterMappingUpdate, db: Session = Depend
     m = db.get(ParameterMapping, m_id)
     if m is None:
         raise HTTPException(status_code=404, detail="Mapping not found")
+    if body.target_field is not None:
+        body.target_field = _check_target(db, body.target_field, exclude_id=m.id)
     for k, v in body.model_dump(exclude_unset=True).items():
         setattr(m, k, v)
     db.commit()

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { PackageStatus, Priority, SpoolStatus, Stage, StageKind } from '../api/types'
 import { kindIcon, packageStatusColor, priorityColor, spoolStatusColor, title } from '../lib/format'
@@ -100,5 +100,16 @@ export function Modal({ title: t, onClose, children, wide }: { title: ReactNode;
         <div className="p-4 overflow-x-auto">{children}</div>
       </div>
     </div>
+  )
+}
+
+/** Checkbox that flips immediately, then reverts if the save fails. */
+export function AsyncCheckbox({ checked, onChange, disabled, title }: { checked: boolean; onChange: (v: boolean) => Promise<unknown>; disabled?: boolean; title?: string }) {
+  const [v, setV] = useState(checked)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { setV(checked) }, [checked])
+  return (
+    <input type="checkbox" checked={v} disabled={disabled || busy} title={title}
+      onChange={async (e) => { const next = e.target.checked; setV(next); setBusy(true); try { await onChange(next) } catch { setV(!next) } finally { setBusy(false) } }} />
   )
 }

@@ -150,6 +150,8 @@ class StageEventOut(ORMModel):
 class CutOut(ORMModel):
     id: str
     spool_id: str
+    spool_name: Optional[str] = None
+    package_name: Optional[str] = None
     item_id: Optional[str] = None
     cut_number: int
     size: Optional[str] = None

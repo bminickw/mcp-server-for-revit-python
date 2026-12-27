@@ -102,6 +102,12 @@ claude.ai artifact preview is built from; it is not a deployment.
 
 ## Running the tests
 
+Browser smoke test (walks every page and action as admin, shop, QC and viewer, on desktop and phone):
+start the API with a fresh demo database and the Vite dev server, then run
+`node e2e/smoke.cjs` from `fabrication/frontend`. It prints one line per step and a list of
+console errors and failed requests at the end.
+
+
 ```bash
 cd fabrication/backend && python -m pytest -q          # API + workflow engine (11 tests)
 uv run python -m pytest tests/unit -q                  # repo unit tests incl. mapping engine + MCP tools

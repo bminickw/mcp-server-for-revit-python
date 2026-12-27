@@ -47,7 +47,7 @@ def spool_summary(sp: Spool) -> SpoolSummary:
 def stage_event_out(ev: StageEvent) -> StageEventOut:
     return StageEventOut(
         id=ev.id, spool_id=ev.spool_id, stage_id=ev.stage_id,
-        stage_name=ev.stage.name if ev.stage else None, action=ev.action, user_id=ev.user_id,
+        stage_name=ev.stage.name if ev.stage else (ev.data or {}).get("stage_name"), action=ev.action, user_id=ev.user_id,
         user_name=ev.user.full_name if ev.user else None, notes=ev.notes,
         duration_minutes=ev.duration_minutes, data=ev.data or {}, occurred_at=ev.occurred_at,
     )

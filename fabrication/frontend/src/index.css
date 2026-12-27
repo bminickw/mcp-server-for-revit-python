@@ -73,3 +73,12 @@ table.data th { @apply text-left font-mono text-[0.65rem] tracking-[0.14em] uppe
 table.data td { @apply py-2 px-3 border-b border-line align-middle; }
 table.data tr:hover td { background: rgba(242, 245, 249, 0.025); }
 .mono { font-family: var(--font-mono); }
+
+@media print {
+  body * { visibility: hidden; }
+  .print-area, .print-area * { visibility: visible; }
+  .print-area { position: absolute; left: 0; top: 0; width: 100%; color: #000; }
+  .print-area .label, .print-area .text-vellum-dim, .print-area .text-vellum-mute { color: #333 !important; }
+  .print-area table.data th, .print-area table.data td { border-color: #999 !important; color: #000 !important; }
+  .no-print { display: none !important; }
+}

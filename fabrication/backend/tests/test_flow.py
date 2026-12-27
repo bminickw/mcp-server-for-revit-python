@@ -217,3 +217,63 @@ def test_workflow_admin(client, users):
                    json={"material_type_id": mts[0]["id"], "workflow_id": wf["id"]})
     assert r.status_code == 200 and r.json()["workflow_name"] == "Test Flow"
     assert client.post("/api/v1/workflows", headers=users["shop"], json={"name": "x", "stages": []}).status_code == 403
+
+
+def test_validation_guards(client, users):
+    """Edge cases found while clicking through the UI: bad input returns 4xx, never 500."""
+    admin, office = users["admin"], users["office"]
+    wfs = client.get("/api/v1/workflows", headers=office).json()
+    wf = next(w for w in wfs if w["name"] == "Test Flow")
+    stages = [{k: v for k, v in s.items() if k not in ("id", "workflow_id")} for s in wf["stages"]]
+    # workflow stages: empty, duplicate codes, rename clash
+    assert client.patch(f"/api/v1/workflows/{wf['id']}", headers=office, json={"stages": []}).status_code == 422
+    dup = [dict(s) for s in stages]
+    dup[1]["code"] = dup[0]["code"]
+    r = client.patch(f"/api/v1/workflows/{wf['id']}", headers=office, json={"stages": dup})
+    assert r.status_code == 422 and "Duplicate" in r.text
+    assert client.patch(f"/api/v1/workflows/{wf['id']}", headers=office, json={"name": wfs[0]["name"]}).status_code == 409
+    # removing a stage with spools on it is refused; removing an idle one works and keeps history names
+    cu = next(w for w in wfs if w["name"].startswith("Copper"))
+    cu_stages = [{k: v for k, v in s.items() if k not in ("id", "workflow_id")} for s in cu["stages"]]
+    occupied = client.get(f"/api/v1/spools?stage_id={cu['stages'][0]['id']}", headers=office).json()["total"]
+    if occupied:
+        r = client.patch(f"/api/v1/workflows/{cu['id']}", headers=office, json={"stages": cu_stages[1:]})
+        assert r.status_code == 409 and "currently at it" in r.text
+    # parameter mappings: bad / duplicate targets
+    assert client.post("/api/v1/parameter-mappings", headers=office,
+                       json={"target_field": "nonsense", "label": "x", "source_params": ["a"]}).status_code == 422
+    assert client.post("/api/v1/parameter-mappings", headers=office,
+                       json={"target_field": "spool.name", "label": "x", "source_params": ["a"]}).status_code == 409
+    # reject target must be at or before the current stage
+    sp = client.get("/api/v1/spools?status=not_started&limit=1", headers=office).json()["items"]
+    if sp:
+        d = client.get(f"/api/v1/spools/{sp[0]['id']}", headers=office).json()
+        pkg = client.get(f"/api/v1/packages/{d['package_id']}", headers=office).json()
+        if d["stages"] and pkg["status"] in ("approved", "in_progress"):
+            r = client.post(f"/api/v1/spools/{d['id']}/action", headers=office,
+                            json={"action": "reject", "notes": "x", "stage_id": d["stages"][-1]["id"]})
+            assert r.status_code == 422
+    # shipments: only complete spools, unique number, no going backwards
+    projects = client.get("/api/v1/projects", headers=office).json()
+    pid = projects[0]["id"]
+    ns = client.get(f"/api/v1/spools?project_id={pid}&status=not_started&limit=1", headers=office).json()["items"]
+    if ns:
+        r = client.post("/api/v1/shipments", headers=office,
+                        json={"project_id": pid, "shipment_number": "SH-GUARD", "spool_ids": [ns[0]["id"]]})
+        assert r.status_code == 422 and "not complete" in r.text
+    r = client.post("/api/v1/shipments", headers=office, json={"project_id": pid, "shipment_number": "SH-GUARD", "spool_ids": []})
+    assert r.status_code == 201
+    sid = r.json()["id"]
+    assert client.post("/api/v1/shipments", headers=office,
+                       json={"project_id": pid, "shipment_number": "SH-GUARD", "spool_ids": []}).status_code == 409
+    assert client.patch(f"/api/v1/shipments/{sid}", headers=office, json={"status": "shipped"}).status_code == 422
+    assert client.patch(f"/api/v1/shipments/{sid}", headers=office, json={"status": "loading"}).status_code == 200
+    assert client.patch(f"/api/v1/shipments/{sid}", headers=office, json={"status": "requested"}).status_code == 409
+    # admins cannot lock themselves out
+    me = client.get("/api/v1/auth/me", headers=admin).json()["id"]
+    assert client.patch(f"/api/v1/users/{me}", headers=admin, json={"is_active": False}).status_code == 422
+    assert client.patch(f"/api/v1/users/{me}", headers=admin, json={"role": "shop"}).status_code == 422
+    # clearing a spool's material type is allowed and does not 404
+    any_spool = client.get("/api/v1/spools?limit=1", headers=office).json()["items"][0]
+    r = client.patch(f"/api/v1/spools/{any_spool['id']}", headers=office, json={"material_type_id": ""})
+    assert r.status_code == 200 and r.json()["material_type_id"] is None

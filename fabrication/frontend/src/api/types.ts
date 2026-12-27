@@ -60,7 +60,7 @@ export interface StageEvent {
 export interface Cut {
   id: string; item_id?: string | null; cut_number: number; size?: string | null; cut_length_in?: number | null; material?: string | null
   end_prep_1?: string | null; end_prep_2?: string | null; heat_number?: string | null; machine?: string | null
-  is_complete: boolean; cut_by_id?: string | null; cut_at?: string | null; spool_id: string
+  is_complete: boolean; cut_by_id?: string | null; cut_at?: string | null; spool_id: string; spool_name?: string | null; package_name?: string | null
 }
 export interface Joint {
   id: string; joint_number: string; joint_type: string; size?: string | null; status: 'pending' | 'complete' | 'inspected' | 'rejected'

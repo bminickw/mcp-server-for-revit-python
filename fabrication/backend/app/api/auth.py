@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..core.database import get_db
 from ..core.security import create_access_token, hash_password, verify_password
-from ..models import User
+from ..models import User, UserRole
 from ..schemas.auth import LoginRequest, Token, UserCreate, UserOut, UserUpdate
 from .deps import get_current_user, require_admin
 
@@ -59,11 +59,16 @@ def create_user(body: UserCreate, db: Session = Depends(get_db), _: User = Depen
 
 
 @router.patch("/users/{user_id}", response_model=UserOut)
-def update_user(user_id: str, body: UserUpdate, db: Session = Depends(get_db), _: User = Depends(require_admin)):
+def update_user(user_id: str, body: UserUpdate, db: Session = Depends(get_db), me: User = Depends(require_admin)):
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")
     data = body.model_dump(exclude_unset=True)
+    if user.id == me.id:
+        if data.get("is_active") is False:
+            raise HTTPException(status_code=422, detail="You cannot deactivate your own account")
+        if "role" in data and data["role"] != UserRole.admin:
+            raise HTTPException(status_code=422, detail="You cannot remove your own admin role")
     pw = data.pop("password", None)
     for k, v in data.items():
         setattr(user, k, v)

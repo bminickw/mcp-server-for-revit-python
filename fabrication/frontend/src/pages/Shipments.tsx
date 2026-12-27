@@ -1,16 +1,20 @@
 import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
 import { useInvalidatingMutation, useProjects, useShipments, useSpools } from '../api/hooks'
 import type { Shipment } from '../api/types'
 import { Empty, ErrorNote, Modal, PageHeader, Panel } from '../components/ui'
 import { useAuth } from '../lib/auth'
-import { fmtDate, title } from '../lib/format'
+import { fmtDate, fmtDateTime, title } from '../lib/format'
+
+interface Bol { shipment_number: string; bol_number?: string | null; project: string; job_code: string; ship_date?: string | null; carrier?: string | null; truck?: string | null; destination?: string | null; status: string; total_weight_lb: number; spool_count: number; lines: { package: string; spool: string; service?: string | null; level?: string | null; weight_lb?: number | null; length_ft: number; loaded_at?: string | null }[] }
 
 export default function Shipments() {
   const { data: shipments } = useShipments()
   const { can } = useAuth()
   const [open, setOpen] = useState(false)
+  const [bol, setBol] = useState<Shipment | null>(null)
   const patch = useInvalidatingMutation(({ id, body }: { id: string; body: Record<string, unknown> }) => api<Shipment>(`/shipments/${id}`, { method: 'PATCH', json: body }))
   const next: Record<Shipment['status'], { label: string; to: string } | null> = {
     requested: { label: 'Start loading', to: 'loading' }, loading: { label: 'Mark shipped', to: 'shipped' }, shipped: { label: 'Mark received', to: 'received' }, received: null,
@@ -26,7 +30,7 @@ export default function Shipments() {
         {shipments?.map((sh) => (
           <Panel key={sh.id} title={<span>{sh.shipment_number} <span className="ml-3 mono text-xs uppercase text-brand-2">{title(sh.status)}</span></span>}
             actions={<div className="flex gap-2">
-              <a className="btn-ghost btn-sm" href={`/api/v1/shipments/${sh.id}/bol`} target="_blank" rel="noreferrer">BOL (JSON)</a>
+              <button className="btn-ghost btn-sm" onClick={() => setBol(sh)}>Bill of lading</button>
               {next[sh.status] && can('shop', 'office', 'field') && <button className="btn-primary btn-sm" onClick={() => patch.mutate({ id: sh.id, body: { status: next[sh.status]!.to } })}>{next[sh.status]!.label}</button>}
             </div>}>
             <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-sm mb-3">
@@ -38,7 +42,50 @@ export default function Shipments() {
         ))}
       </div>
       {open && <NewShipment onClose={() => setOpen(false)} />}
+      {bol && <BolModal shipment={bol} onClose={() => setBol(null)} />}
     </>
+  )
+}
+
+function BolModal({ shipment, onClose }: { shipment: Shipment; onClose: () => void }) {
+  const { data, error } = useQuery({ queryKey: ['bol', shipment.id], queryFn: () => api<Bol>(`/shipments/${shipment.id}/bol`) })
+  return (
+    <Modal title={`Bill of lading · ${shipment.shipment_number}`} onClose={onClose} wide>
+      <ErrorNote error={error} />
+      {data && (
+        <div className="print-area text-sm">
+          <div className="flex justify-between items-start mb-4">
+            <div>
+              <div className="font-display font-black text-2xl">SPATIAL BIM FABRICATION</div>
+              <div className="mono text-xs tracking-widest text-vellum-dim">BILL OF LADING</div>
+            </div>
+            <div className="text-right mono text-xs">
+              <div>Shipment <b>{data.shipment_number}</b></div>
+              <div>BOL # {data.bol_number ?? '—'}</div>
+              <div>Ship date {fmtDate(data.ship_date)}</div>
+              <div className="uppercase">{title(data.status)}</div>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+            <div><div className="label">Job</div>{data.job_code} · {data.project}</div>
+            <div><div className="label">Destination</div>{data.destination ?? '—'}</div>
+            <div><div className="label">Carrier / truck</div>{data.carrier ?? '—'} {data.truck ?? ''}</div>
+            <div><div className="label">Pieces / weight</div>{data.spool_count} spools · {data.total_weight_lb} lb</div>
+          </div>
+          <table className="data">
+            <thead><tr><th>#</th><th>Package</th><th>Spool</th><th>Service</th><th>Level</th><th className="text-right">Length (ft)</th><th className="text-right">Weight (lb)</th><th>Loaded</th><th className="w-24">Received ✓</th></tr></thead>
+            <tbody>{data.lines.map((l, i) => (
+              <tr key={i}><td className="mono">{i + 1}</td><td className="mono text-xs">{l.package}</td><td className="mono">{l.spool}</td><td className="text-xs">{l.service ?? '—'}</td><td className="text-xs">{l.level ?? '—'}</td>
+                <td className="text-right mono">{l.length_ft}</td><td className="text-right mono">{l.weight_lb ?? '—'}</td><td className="text-xs">{fmtDateTime(l.loaded_at)}</td><td className="border-b border-line-strong"></td></tr>
+            ))}</tbody>
+          </table>
+          <div className="grid grid-cols-3 gap-6 mt-8 text-xs">
+            {['Shipped by', 'Driver', 'Received by'].map((x) => <div key={x}><div className="border-b border-vellum-mute h-8" /><div className="label mt-1">{x} · date</div></div>)}
+          </div>
+        </div>
+      )}
+      <div className="flex justify-end gap-2 mt-4 no-print"><button className="btn-ghost" onClick={onClose}>Close</button><button className="btn-primary" onClick={() => window.print()} disabled={!data}>Print</button></div>
+    </Modal>
   )
 }
 

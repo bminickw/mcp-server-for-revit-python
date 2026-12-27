@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { generateJoints, patchSpool, updateCut, updateJoint, useInvalidatingMutation, useMaterialTypes, useSpool, useWorkflows } from '../api/hooks'
 import ActionBar from '../components/ActionBar'
-import { ErrorNote, PageHeader, Panel, SpoolStatusBadge, StageTrack, Stat } from '../components/ui'
+import { AsyncCheckbox, ErrorNote, PageHeader, Panel, SpoolStatusBadge, StageTrack, Stat } from '../components/ui'
 import { useAuth } from '../lib/auth'
 import { fmtDate, fmtDateTime, inchesToFtIn, title } from '../lib/format'
 
@@ -47,10 +47,10 @@ export default function SpoolDetail() {
       {can('office') && (
         <div className="panel p-3 mb-4 flex flex-wrap gap-3 items-end text-sm">
           <div><label className="label">Material type</label>
-            <select className="input w-56" value={s.material_type_id ?? ''} onChange={(e) => patch.mutate({ material_type_id: e.target.value })}>
+            <select className="input w-56" value={s.material_type_id ?? ''} onChange={(e) => patch.mutate({ material_type_id: e.target.value || null })}>
               <option value="">—</option>{mts?.map((m) => <option key={m.id} value={m.id}>{m.code} · {m.name}</option>)}</select></div>
           <div><label className="label">Workflow {started && '(locked: work started)'}</label>
-            <select className="input w-56" value={s.workflow_id ?? ''} disabled={started} onChange={(e) => patch.mutate({ workflow_id: e.target.value })}>
+            <select className="input w-56" value={s.workflow_id ?? ''} disabled={started} onChange={(e) => e.target.value && patch.mutate({ workflow_id: e.target.value })}>
               <option value="">—</option>{workflows?.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></div>
           <div><label className="label">Priority</label>
             <select className="input w-32" value={s.priority} onChange={(e) => patch.mutate({ priority: e.target.value })}>{['low', 'normal', 'high', 'rush', 'hold'].map((x) => <option key={x}>{x}</option>)}</select></div>
@@ -72,11 +72,13 @@ export default function SpoolDetail() {
           </table>
         )}
         {tab === 'cuts' && (
+          <>
+          <ErrorNote error={cut.error} />
           <table className="data">
             <thead><tr><th>Done</th><th>Cut #</th><th>Size</th><th>Cut length</th><th>Material</th><th>End 1</th><th>End 2</th><th>Heat #</th><th>Machine</th><th>Cut at</th></tr></thead>
             <tbody>{s.cuts.map((c) => (
               <tr key={c.id} className={c.is_complete ? 'opacity-60' : ''}>
-                <td><input type="checkbox" checked={c.is_complete} disabled={!can('shop', 'office')} onChange={(e) => cut.mutate({ cid: c.id, body: { is_complete: e.target.checked } })} /></td>
+                <td><AsyncCheckbox checked={c.is_complete} disabled={!can('shop', 'office')} onChange={(v) => cut.mutateAsync({ cid: c.id, body: { is_complete: v } })} /></td>
                 <td className="mono">{c.cut_number}</td><td className="mono">{c.size}</td><td className="mono font-semibold">{inchesToFtIn(c.cut_length_in)} <span className="text-vellum-mute font-normal">({c.cut_length_in?.toFixed(2)}")</span></td>
                 <td className="text-xs">{c.material}</td><td className="mono text-xs">{c.end_prep_1 ?? '—'}</td><td className="mono text-xs">{c.end_prep_2 ?? '—'}</td>
                 <td><input className="input py-0.5 w-28" defaultValue={c.heat_number ?? ''} onBlur={(e) => e.target.value !== (c.heat_number ?? '') && cut.mutate({ cid: c.id, body: { heat_number: e.target.value } })} /></td>
@@ -84,6 +86,7 @@ export default function SpoolDetail() {
                 <td className="text-xs text-vellum-mute">{fmtDateTime(c.cut_at)}</td></tr>
             ))}</tbody>
           </table>
+          </>
         )}
         {tab === 'joints' && (
           <>

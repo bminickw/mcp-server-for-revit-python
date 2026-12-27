@@ -314,6 +314,8 @@ def apply_action(db: Session, spool: Spool, user: User, action: StageEventAction
             target = next((s for s in stages if s.id == target_stage_id), None)
             if target is None:
                 raise HTTPException(status_code=422, detail="Rework stage is not part of this workflow")
+            if stages.index(target) > stages.index(stage):
+                raise HTTPException(status_code=422, detail="Rework stage must be at or before the current stage")
         else:
             target = previous_stage(spool.workflow, stage) or stage
         _close_timers(db, spool)

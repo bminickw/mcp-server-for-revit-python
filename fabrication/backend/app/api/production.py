@@ -217,10 +217,14 @@ def get_spool(spool_id: str, db: Session = Depends(get_db), _: User = Depends(ge
 def update_spool(spool_id: str, body: SpoolUpdate, db: Session = Depends(get_db), user: User = Depends(require_office)):
     s = _get_or_404(db, Spool, spool_id, "Spool")
     data = body.model_dump(exclude_unset=True)
-    new_wf = data.pop("workflow_id", None)
-    new_mt = data.pop("material_type_id", None)
+    new_wf = data.pop("workflow_id", None) or None
+    clear_mt = "material_type_id" in data and not data["material_type_id"]
+    new_mt = data.pop("material_type_id", None) or None
     for k, v in data.items():
         setattr(s, k, v)
+    if clear_mt:
+        s.material_type = None
+        s.material_type_id = None
     if new_mt is not None:
         s.material_type = _get_or_404(db, MaterialType, new_mt, "Material type")
         if new_wf is None and s.status == SpoolStatus.not_started and not s.events:
@@ -293,6 +297,7 @@ def cut_list(project_id: Optional[str] = None, package_id: Optional[str] = None,
         stmt = stmt.where(Spool.package_id == package_id)
     if open_only:
         stmt = stmt.where(Cut.is_complete.is_(False))
+    stmt = stmt.options(selectinload(Cut.spool).selectinload(Spool.package))
     return db.scalars(stmt.order_by(Cut.material, Cut.size, Cut.cut_length_in.desc())).all()
 
 
@@ -430,12 +435,19 @@ def _add_spools(db: Session, sh: Shipment, spool_ids: List[str]) -> None:
         sp = _get_or_404(db, Spool, sid, "Spool")
         if sp.package.project_id != sh.project_id:
             raise HTTPException(status_code=422, detail=f"Spool {sp.name} is on a different project")
+        if sp.status not in (SpoolStatus.complete, SpoolStatus.shipped):
+            raise HTTPException(status_code=422, detail=f"Spool {sp.name} is not complete ({sp.status.value}) and cannot ship")
+        if sh.status in (ShipmentStatus.shipped, ShipmentStatus.received):
+            raise HTTPException(status_code=409, detail="Shipment has already left; create a new shipment")
         sh.spools.append(ShipmentSpool(spool_id=sp.id))
 
 
 @router.post("/shipments", response_model=ShipmentOut, status_code=201)
 def create_shipment(body: ShipmentCreate, db: Session = Depends(get_db), user: User = Depends(require_production)):
     _get_or_404(db, Project, body.project_id, "Project")
+    if db.scalars(select(Shipment).where(Shipment.project_id == body.project_id,
+                                         Shipment.shipment_number == body.shipment_number)).first():
+        raise HTTPException(status_code=409, detail="Shipment number already exists on this project")
     data = body.model_dump()
     spool_ids = data.pop("spool_ids")
     sh = Shipment(**data)
@@ -462,7 +474,13 @@ def update_shipment(shipment_id: str, body: ShipmentUpdate, db: Session = Depend
         if link.spool_id in remove:
             sh.spools.remove(link)
     if new_status:
-        sh.status = ShipmentStatus(new_status)
+        order = [ShipmentStatus.requested, ShipmentStatus.loading, ShipmentStatus.shipped, ShipmentStatus.received]
+        new_status = ShipmentStatus(new_status)
+        if order.index(new_status) < order.index(sh.status):
+            raise HTTPException(status_code=409, detail=f"Shipment is already {sh.status.value}")
+        if new_status in (ShipmentStatus.shipped, ShipmentStatus.received) and not sh.spools:
+            raise HTTPException(status_code=422, detail="Add spools before shipping")
+        sh.status = new_status
         now = datetime.now(timezone.utc)
         if sh.status == ShipmentStatus.loading:
             for link in sh.spools:

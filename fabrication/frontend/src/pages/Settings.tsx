@@ -3,7 +3,7 @@ import { NavLink, Navigate, Route, Routes } from 'react-router-dom'
 import { api } from '../api/client'
 import { useInvalidatingMutation, useMappings, useMaterialTypes, useProjects, useRules, useUsers, useWorkflows } from '../api/hooks'
 import type { MaterialType, ParameterMapping, Stage, StageKind, User, Workflow } from '../api/types'
-import { ErrorNote, Modal, PageHeader, Panel } from '../components/ui'
+import { AsyncCheckbox, ErrorNote, Modal, PageHeader, Panel } from '../components/ui'
 import { kindIcon, title } from '../lib/format'
 
 const tabs = [['workflows', 'Workflows'], ['materials', 'Material types'], ['mapping', 'Revit parameter mapping'], ['users', 'Users']]
@@ -15,7 +15,7 @@ export default function Settings() {
   return (
     <>
       <PageHeader eyebrow="Configuration" heading="Settings">Workflows per material type, how Revit parameters map into the app, and who can do what.</PageHeader>
-      <div className="flex gap-1 mb-4">{tabs.map(([k, l]) => <NavLink key={k} to={k} className={({ isActive }) => `btn btn-sm ${isActive ? 'btn-primary' : 'btn-ghost'}`}>{l}</NavLink>)}</div>
+      <div className="flex gap-1 mb-4">{tabs.map(([k, l]) => <NavLink key={k} to={`/settings/${k}`} className={({ isActive }) => `btn btn-sm ${isActive ? 'btn-primary' : 'btn-ghost'}`}>{l}</NavLink>)}</div>
       <Routes>
         <Route index element={<Navigate to="workflows" replace />} />
         <Route path="workflows" element={<Workflows />} />
@@ -35,6 +35,7 @@ function Workflows() {
   const { data: projects } = useProjects()
   const [edit, setEdit] = useState<Workflow | 'new' | null>(null)
   const rule = useInvalidatingMutation((b: { material_type_id: string; workflow_id: string; project_id?: string | null }) => api('/workflow-rules', { method: 'PUT', json: b }), inv)
+  const unrule = useInvalidatingMutation((id: string) => api(`/workflow-rules/${id}`, { method: 'DELETE' }), inv)
   const [ruleProject, setRuleProject] = useState('')
   return (
     <div className="grid xl:grid-cols-3 gap-4">
@@ -64,12 +65,12 @@ function Workflows() {
             const g = ruleProject ? rules?.find((x) => x.material_type_id === m.id && !x.project_id) : undefined
             return (
               <tr key={m.id}><td className="mono text-xs">{m.code}</td>
-                <td><select className="input py-0.5" value={r?.workflow_id ?? ''} onChange={(e) => e.target.value && rule.mutate({ material_type_id: m.id, workflow_id: e.target.value, project_id: ruleProject || null })}>
+                <td><select className="input py-0.5" value={r?.workflow_id ?? ''} onChange={(e) => e.target.value ? rule.mutate({ material_type_id: m.id, workflow_id: e.target.value, project_id: ruleProject || null }) : r && unrule.mutate(r.id)}>
                   <option value="">{g ? `(global: ${g.workflow_name})` : '— default —'}</option>{wfs?.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></td></tr>
             )
           })}</tbody>
         </table>
-        <ErrorNote error={rule.error} />
+        <ErrorNote error={rule.error || unrule.error} />
       </Panel>
       {edit && <WorkflowEditor wf={edit === 'new' ? null : edit} onClose={() => setEdit(null)} />}
     </div>
@@ -86,7 +87,7 @@ function WorkflowEditor({ wf, onClose }: { wf: Workflow | null; onClose: () => v
   const [active, setActive] = useState(wf?.is_active ?? true)
   const [stages, setStages] = useState<StageDraft[]>(wf ? wf.stages.map(({ id: _i, workflow_id: _w, ...s }) => s) : [blankStage(1)])
   const save = useInvalidatingMutation(() => {
-    const body = { name, description: desc, is_default: isDefault, is_active: active, stages: stages.map((s, i) => ({ ...s, sequence: i + 1, station: s.station || null, estimated_minutes_per_unit: s.estimated_minutes_per_unit || null })) }
+    const body = { name, description: desc, is_default: isDefault, is_active: active, stages: stages.map((s, i) => ({ ...s, sequence: i + 1, code: s.code.trim().toUpperCase(), name: s.name.trim(), station: s.station?.trim() || null, estimated_minutes_per_unit: s.estimated_minutes_per_unit || null })) }
     return wf ? api(`/workflows/${wf.id}`, { method: 'PATCH', json: body }) : api('/workflows', { method: 'POST', json: body })
   }, inv)
   const upd = (i: number, patch: Partial<StageDraft>) => setStages(stages.map((s, n) => (n === i ? { ...s, ...patch } : s)))
@@ -145,7 +146,7 @@ function Materials() {
               <td className="text-xs">{title(m.default_joint_type)}</td>
               <td><input className="input py-0.5 text-xs" defaultValue={m.match_keywords.join(', ')} onBlur={(e) => patch.mutate({ id: m.id, body: { match_keywords: e.target.value.split(',').map((s) => s.trim()).filter(Boolean) } })} /></td>
               <td><input type="color" value={m.color ?? '#6C7A8F'} onChange={(e) => patch.mutate({ id: m.id, body: { color: e.target.value } })} /></td>
-              <td><input type="checkbox" checked={m.is_active} onChange={(e) => patch.mutate({ id: m.id, body: { is_active: e.target.checked } })} /></td>
+              <td><AsyncCheckbox checked={m.is_active} onChange={(v) => patch.mutateAsync({ id: m.id, body: { is_active: v } })} /></td>
             </tr>
           ))}
           <tr>
@@ -187,8 +188,8 @@ function Mapping() {
                 <td><input className="input py-0.5 text-xs" defaultValue={m.source_params.join(', ')} onBlur={(e) => patch.mutate({ id: m.id, body: { source_params: e.target.value.split(',').map((s) => s.trim()).filter(Boolean) } })} /></td>
                 <td><input className="input py-0.5 w-36 text-xs" defaultValue={m.category_filter ?? ''} placeholder="any" onBlur={(e) => (e.target.value || null) !== (m.category_filter ?? null) && patch.mutate({ id: m.id, body: { category_filter: e.target.value || null } })} /></td>
                 <td><select className="input py-0.5 w-32 text-xs" value={m.transform ?? ''} onChange={(e) => patch.mutate({ id: m.id, body: { transform: e.target.value || null } })}>{TRANSFORMS.map((t) => <option key={t} value={t}>{t || '—'}</option>)}</select></td>
-                <td><input type="checkbox" checked={m.is_required} onChange={(e) => patch.mutate({ id: m.id, body: { is_required: e.target.checked } })} /></td>
-                <td><input type="checkbox" checked={m.is_active} onChange={(e) => patch.mutate({ id: m.id, body: { is_active: e.target.checked } })} /></td>
+                <td><AsyncCheckbox checked={m.is_required} onChange={(v) => patch.mutateAsync({ id: m.id, body: { is_required: v } })} /></td>
+                <td><AsyncCheckbox checked={m.is_active} onChange={(v) => patch.mutateAsync({ id: m.id, body: { is_active: v } })} /></td>
                 <td><button className="text-bad" onClick={() => del.mutate(m.id)}>✕</button></td>
               </tr>
             ))}</tbody>
@@ -214,8 +215,18 @@ function Users() {
   const patch = useInvalidatingMutation(({ id, body }: { id: string; body: Partial<User> & { password?: string } }) => api(`/users/${id}`, { method: 'PATCH', json: body }), inv)
   const [draft, setDraft] = useState({ email: '', full_name: '', password: '', role: 'shop', badge_id: '' })
   const create = useInvalidatingMutation(() => api('/users', { method: 'POST', json: draft }), inv)
+  const [pw, setPw] = useState<User | null>(null)
+  const [newPw, setNewPw] = useState('')
   return (
     <Panel title="Users">
+      {pw && (
+        <Modal title={`Set password · ${pw.full_name}`} onClose={() => { setPw(null); setNewPw('') }}>
+          <label className="label">New password</label>
+          <input className="input" type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} autoFocus />
+          <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => { setPw(null); setNewPw('') }}>Cancel</button>
+            <button className="btn-primary" disabled={newPw.length < 4 || patch.isPending} onClick={() => patch.mutate({ id: pw.id, body: { password: newPw } }, { onSuccess: () => { setPw(null); setNewPw('') } })}>Save</button></div>
+        </Modal>
+      )}
       <p className="text-xs text-vellum-dim mb-3">Roles: <b>admin</b> everything · <b>office</b> projects, approvals, settings · <b>shop</b> start/complete stages, cuts, joints · <b>qc</b> inspections and sign-off · <b>field</b> receiving · <b>viewer</b> read-only (for customer visibility later).</p>
       <table className="data">
         <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Badge</th><th>Active</th><th>Last login</th></tr></thead>
@@ -223,9 +234,10 @@ function Users() {
           {users?.map((u) => (
             <tr key={u.id}><td>{u.full_name}</td><td className="text-xs">{u.email}</td>
               <td><select className="input py-0.5 w-28" value={u.role} onChange={(e) => patch.mutate({ id: u.id, body: { role: e.target.value as User['role'] } })}>{ROLES.map((r) => <option key={r}>{r}</option>)}</select></td>
-              <td><input className="input py-0.5 w-24 mono" defaultValue={u.badge_id ?? ''} onBlur={(e) => patch.mutate({ id: u.id, body: { badge_id: e.target.value || null } })} /></td>
-              <td><input type="checkbox" checked={u.is_active} onChange={(e) => patch.mutate({ id: u.id, body: { is_active: e.target.checked } })} /></td>
-              <td className="text-xs text-vellum-mute">{u.last_login_at ? new Date(u.last_login_at).toLocaleString() : '—'}</td></tr>
+              <td><input className="input py-0.5 w-24 mono" defaultValue={u.badge_id ?? ''} onBlur={(e) => (e.target.value || null) !== (u.badge_id ?? null) && patch.mutate({ id: u.id, body: { badge_id: e.target.value || null } })} /></td>
+              <td><AsyncCheckbox checked={u.is_active} onChange={(v) => patch.mutateAsync({ id: u.id, body: { is_active: v } })} /></td>
+              <td className="text-xs text-vellum-mute whitespace-nowrap">{u.last_login_at ? new Date(u.last_login_at).toLocaleString() : '—'}
+                <button className="ml-3 text-brand-2 hover:underline" onClick={() => setPw(u)}>Set password</button></td></tr>
           ))}
           <tr>
             <td><input className="input py-0.5" placeholder="Full name" value={draft.full_name} onChange={(e) => setDraft({ ...draft, full_name: e.target.value })} /></td>
