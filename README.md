@@ -99,6 +99,11 @@ They never conflict because they serve different roles, speak different protocol
 | `sync_with_central` | ✅ Implemented | Launch & Document | Synchronize a workshared document with central |
 | `list_revit_instances` | ✅ Implemented | Status & Connectivity | List running Revit instances and their Routes ports |
 | `select_revit_instance` | ✅ Implemented | Status & Connectivity | Pin the server to a specific Revit instance's port |
+| `spooling_status` | ✅ Implemented | Auto-spooling | Readiness of the model for spooling: parts, field-joint symbols, parameters, families |
+| `spooling_analyze` | ✅ Implemented | Auto-spooling | Dry run: cut fabrication runs into spools at field joints; BOM, cut list, joints, views |
+| `spooling_generate` | ✅ Implemented | Auto-spooling | Build or refresh 11x17 spool sheets (iso + plan + elevations, tags, dimensions, tables) |
+| `spooling_export_pdf` | ✅ Implemented | Auto-spooling | Export spool sheets to PDF (+ JSON sidecar) |
+| `spooling_get_config` / `spooling_set_config` | ✅ Implemented | Auto-spooling | Read / overlay spooling configuration for the session |
 | `get_selected_elements` | 🔄 Pending | Selection Management | Get information about currently selected elements |
 | `create_line_based_element` | 🔄 Pending | Element Creation | Create line-based elements (walls, beams, pipes) |
 | `create_surface_based_element` | 🔄 Pending | Element Creation | Create surface-based elements (floors, ceilings) |
@@ -109,6 +114,18 @@ They never conflict because they serve different roles, speak different protocol
 | `search_modules` | 🔄 Pending | Integration | Search for available modules/addins |
 | `use_module` | 🔄 Pending | Integration | Execute functionality from external modules |
 
+
+### Auto-spooling (MEP Fabrication Parts)
+
+The `spooling_*` tools turn connected MEP Fabrication Parts into spool
+sheets: place field-joint symbol families where the spools break, select
+the run, call `spooling_analyze` (dry run) and then `spooling_generate`.
+Each spool gets a SW isometric with item tags, a plan, the elevations
+needed, dimension strings, and BOM / cut list / joint tables on an 11x17
+sheet, with `SB_` and MSuite `M_` parameters written on the parts.
+Configuration (parameter names, scope, naming, slots) lives in
+`spooling_config.json` (see `spooling_config.example.json`). Design notes
+and open questions: `docs/spooling/DESIGN.md`.
 
 ![Claude listing model elements in the Desktop interface](images/list_model_tool.png)
 

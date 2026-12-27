@@ -1,0 +1,31 @@
+{
+  "_comment": "Copy to spooling_config.json beside startup.py (or point SPOOLING_CONFIG at it). Only keys you include override the defaults in revit_mcp/spooling/config.py.",
+  "msuite_params": {
+    "spool": "M_Spool",
+    "package": "M_Package",
+    "item": "M_Item",
+    "joint": "M_Joint",
+    "sheet_spool": "M_Spool",
+    "sheet_package": "M_Package"
+  },
+  "field_joint_family_keywords": ["Field Joint", "Field Weld"],
+  "field_joint_strict": false,
+  "material_keywords": ["copper"],
+  "service_abbreviations": [],
+  "sheet": {
+    "title_block_family": "",
+    "slots": {
+      "ISO":    [0.50, 5.00, 5.75, 5.50],
+      "PLAN":   [6.50, 5.00, 5.50, 5.50],
+      "ELEV":   [0.50, 1.25, 11.50, 3.50],
+      "BOM":    [12.25, 6.75, 4.25, 3.75],
+      "CUT":    [12.25, 3.75, 4.25, 2.75],
+      "JOINTS": [12.25, 1.25, 4.25, 2.25]
+    }
+  },
+  "view_templates": {"ISO": "", "PLAN": "", "ELEV": ""},
+  "tag_family": "",
+  "dimension_type": "",
+  "pdf_output_folder": "",
+  "write_json_sidecar": true
+}
