@@ -608,6 +608,10 @@
     loadVisTab();
   }
 
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && $("#vis-tabs") && !$("#sheet").classList.contains("hidden") && !vis.busy) loadVisTab();
+  });
+
   function visEndpoint(tab) {
     if (tab === "worksets") return "/api/worksets";
     if (tab === "filters") return "/api/view/filters";
@@ -642,7 +646,11 @@
       const r = await api(path, { method: "POST", body: Object.assign({ view_name: vis.view }, body) });
       apply(r);
       renderVisTab();
-      if (r.message) toast(r.message, "ok");
+      if (r.errors && r.errors.length) {
+        // Revit did part of it: say what it refused, not just what it did.
+        const first = r.errors[0].error || "could not be changed";
+        toast(`${r.message ? r.message + " · " : ""}${r.errors.length} skipped: ${first}`, "bad");
+      } else if (r.message) toast(r.message, "ok");
       if (!$("#viewer").classList.contains("hidden") && viewer.name === vis.view) loadViewerImage();
     } catch (e) { toast(e.message, "bad"); }
     finally { vis.busy = false; const b = $("#vis-body"); if (b) b.classList.remove("busy"); }
@@ -687,8 +695,11 @@
   // ---- view filters ----
   function renderFilters(d) {
     if (!d) return;
-    const locked = !!d.locked_by_template;
-    const swatch = (f) => f.line_color || f.fill_color ? `<span class="swatch" style="background:${esc(f.fill_color || "transparent")};border-color:${esc(f.line_color || "var(--line-strong)")}"></span>` : `<span class="swatch none"></span>`;
+    // Controls are inert when the template owns the filters or the view takes no overrides at all.
+    const locked = !!d.locked_by_template || d.overrides_allowed === false;
+    // Only a plain hex colour goes into an inline style; anything else is treated as "no colour".
+    const hex = (c) => (/^#[0-9a-f]{6}$/i.test(c || "") ? c : null);
+    const swatch = (f) => { const line = hex(f.line_color), fill = hex(f.fill_color); return line || fill ? `<span class="swatch" style="background:${fill || "transparent"};border-color:${line || "var(--line-strong)"}"></span>` : `<span class="swatch none"></span>`; };
     const rows = (d.filters || []).map((f) => `<div class="vis-row ${f.enabled ? "" : "dim"}">
         <div class="vis-main">
           <div class="vis-name">${swatch(f)}${esc(f.name)}</div>
@@ -701,8 +712,8 @@
         </div>
       </div>`).join("");
     const avail = (d.available_filters || []);
-    visSetBody(`${locked ? visNote("Filters in this view are controlled by its view template. Edit the template in Revit to change them.") : ""}
-      ${d.overrides_allowed === false ? visNote("This view does not support graphic overrides.") : ""}
+    visSetBody(`${d.locked_by_template ? visNote("Filters in this view are controlled by its view template. Edit the template in Revit to change them.") : ""}
+      ${d.overrides_allowed === false ? visNote("This view does not support graphic overrides, so filters cannot be applied here.") : ""}
       <div class="vis-list">${rows || visNote("No filters applied to this view.")}</div>
       <h3>Add a filter</h3>
       <div class="chip-grid">${avail.length ? avail.map((f) => `<button class="chip" data-f-add="${f.filter_id}" ${locked ? "disabled" : ""}>+ ${esc(f.name)}</button>`).join("") : `<span class="muted">Every filter in the model is already applied.</span>`}</div>
