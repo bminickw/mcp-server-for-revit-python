@@ -327,3 +327,16 @@ class TestVisibilityTools:
         self.post.assert_called_with("/view_categories/visibility/", {"category_ids": [-2000011], "visible": False, "view_name": "L1"}, None)
         await self.tools["get_worksets"](ctx=None)
         self.post.assert_called_with("/worksets/", {}, None)
+
+
+class TestHostedDemoShim:
+    """The browser-only demo answers /api/* itself; the two files must agree on the handshake."""
+
+    def test_shim_marks_hosted_and_app_skips_service_worker(self):
+        root = Path(__file__).resolve().parents[2]
+        shim = (root / "hosted_demo" / "static" / "demo-shim.js").read_text()
+        app = (root / "revit_remote" / "static" / "app.js").read_text()
+        assert "window.__HOSTED_DEMO__ = true" in shim
+        assert "!window.__HOSTED_DEMO__" in app and 'register("/sw.js")' in app
+        # the hosted copy ships no service worker, so registering one there would 404 on every load
+        assert not (root / "hosted_demo" / "sw.js").exists()

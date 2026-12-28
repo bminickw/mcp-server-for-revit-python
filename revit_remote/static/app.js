@@ -513,15 +513,18 @@
   }
 
   function onElementsSearch() {
+    // The list may have been invalidated by a chat turn or a view change; reload it rather than render stale state.
+    if (!state.elementsMeta) { clearTimeout(elementsSearchTimer); elementsSearchTimer = setTimeout(() => { elementsSearchTimer = null; loadElements({ keepFilter: true }); }, 350); return; }
     renderElements();
-    if (!state.elementsMeta || !state.elementsMeta.remote) return;
+    if (!state.elementsMeta.remote) return;
     clearTimeout(elementsSearchTimer);
     elementsSearchTimer = setTimeout(() => { elementsSearchTimer = null; loadElements({ keepFilter: true }); }, 350);
   }
 
   function renderElements() {
+    if (!state.elementsMeta) return;  // nothing loaded yet (or invalidated); loadElements renders when it lands
     const q = norm($("#elements-search").value.trim());
-    const counts = Object.entries(state.elementsMeta.counts).sort((a, b) => b[1] - a[1]);
+    const counts = Object.entries(state.elementsMeta.counts || {}).sort((a, b) => b[1] - a[1]);
     $("#elements-meta").textContent = state.elementsMeta.text;
     $("#elements-filters").innerHTML = [`<button class="chip ${state.elementFilter === "all" ? "active" : ""}" data-c="all">All</button>`]
       .concat(counts.map(([c, n]) => `<button class="chip ${state.elementFilter === c ? "active" : ""}" data-c="${esc(c)}">${esc(c)} <span class="n">${fmt(n)}</span></button>`)).join("");
@@ -975,6 +978,8 @@
       state.chatBusy = false; chatSend.disabled = false;
       // Model changes may have happened; refresh lightweight state in the background.
       state.elementsMeta = null; api("/api/views/current").then((cv) => renderCurrentView(cv.view_info)).catch(() => {});
+      // If the user is looking at the Elements list, bring it up to date too (the turn may have selected, edited or deleted).
+      if ($("#screen-elements").classList.contains("active")) loadElements({ keepFilter: true });
     }
   });
 
@@ -987,7 +992,8 @@
   boot();
   setInterval(() => { if (!document.hidden && state.token && !state.chatBusy) api("/api/status").then(setStatus).catch(() => {}); }, 15000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden && state.token) refreshAll(); });
-  if ("serviceWorker" in navigator && window.isSecureContext) {
+  // The hosted browser-only demo ships no service worker and does not live at the site root.
+  if ("serviceWorker" in navigator && window.isSecureContext && !window.__HOSTED_DEMO__) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
   }
 })();

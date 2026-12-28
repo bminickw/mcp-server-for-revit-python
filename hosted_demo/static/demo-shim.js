@@ -6,6 +6,7 @@
  * images beside it). Nothing here is used when the app runs for real.
  */
 (() => {
+  window.__HOSTED_DEMO__ = true;  // app.js skips the service worker: there is none here
   // ---- storage guard: sandboxed frames may refuse localStorage ----------------
   const mem = {};
   let storage;
