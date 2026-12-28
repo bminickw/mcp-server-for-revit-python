@@ -28,6 +28,9 @@ from ..models import (
 )
 
 
+FINISHED = {SpoolStatus.complete, SpoolStatus.shipped, SpoolStatus.received, SpoolStatus.installed}
+
+
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -241,6 +244,12 @@ def apply_action(db: Session, spool: Spool, user: User, action: StageEventAction
     stage = spool.current_stage
     if spool.workflow is None:
         raise HTTPException(status_code=409, detail="Spool has no workflow assigned")
+    if spool.status in FINISHED and action != StageEventAction.note:
+        # the only way back in is an explicit reject-to-stage on a complete (not yet shipped) spool
+        reopen = (action == StageEventAction.reject and spool.status == SpoolStatus.complete and target_stage_id)
+        if not reopen:
+            raise HTTPException(status_code=409, detail=f"Spool is already {spool.status.value}"
+                                + ("; reject it to a stage to reopen it for rework" if spool.status == SpoolStatus.complete else ""))
     if stage is None and action in (StageEventAction.start, StageEventAction.complete):
         stage = first_shop_stage(spool.workflow)
         spool.current_stage = stage
@@ -253,8 +262,10 @@ def apply_action(db: Session, spool: Spool, user: User, action: StageEventAction
         return _log(db, spool, stage, action, user, notes, data)
 
     if action == StageEventAction.hold:
-        if spool.status in (SpoolStatus.complete, SpoolStatus.shipped):
+        if spool.status in FINISHED:
             raise HTTPException(status_code=409, detail="Spool is already finished")
+        if spool.status == SpoolStatus.on_hold:
+            raise HTTPException(status_code=409, detail="Spool is already on hold")
         _close_timers(db, spool)
         data.setdefault("previous_status", spool.status.value)
         spool.status = SpoolStatus.on_hold
@@ -263,13 +274,19 @@ def apply_action(db: Session, spool: Spool, user: User, action: StageEventAction
     elif action == StageEventAction.release:
         if spool.status not in (SpoolStatus.on_hold, SpoolStatus.rejected):
             raise HTTPException(status_code=409, detail="Spool is not on hold")
-        spool.status = SpoolStatus.not_started if stage is not None else SpoolStatus.complete
+        # go back to where the spool was before the hold (rejected stays rejected)
+        last_hold = next((e for e in reversed(spool.events) if e.action == StageEventAction.hold), None)
+        prev = (last_hold.data or {}).get("previous_status") if last_hold else None
+        if spool.status == SpoolStatus.rejected or prev == SpoolStatus.rejected.value:
+            spool.status = SpoolStatus.rejected if spool.status == SpoolStatus.on_hold and prev == SpoolStatus.rejected.value else SpoolStatus.not_started
+        else:
+            spool.status = SpoolStatus.not_started
         ev = _log(db, spool, stage, action, user, notes, data)
 
     elif action == StageEventAction.start:
         if spool.status == SpoolStatus.on_hold:
             raise HTTPException(status_code=409, detail="Release the hold before starting work")
-        if spool.status in (SpoolStatus.complete, SpoolStatus.shipped):
+        if spool.status in FINISHED:
             raise HTTPException(status_code=409, detail="Spool is already finished")
         if stage is None:
             raise HTTPException(status_code=409, detail="No stage to start")
@@ -307,19 +324,22 @@ def apply_action(db: Session, spool: Spool, user: User, action: StageEventAction
             spool.status = SpoolStatus.not_started
 
     elif action == StageEventAction.reject:
-        if stage is None:
+        if stage is None and not target_stage_id:
             raise HTTPException(status_code=409, detail="Spool has no current stage to reject from")
         stages = ordered_stages(spool.workflow)
         if target_stage_id:
             target = next((s for s in stages if s.id == target_stage_id), None)
             if target is None:
                 raise HTTPException(status_code=422, detail="Rework stage is not part of this workflow")
-            if stages.index(target) > stages.index(stage):
+            if stage is not None and stages.index(target) > stages.index(stage):
                 raise HTTPException(status_code=422, detail="Rework stage must be at or before the current stage")
         else:
             target = previous_stage(spool.workflow, stage) or stage
         _close_timers(db, spool)
-        data.setdefault("rejected_from_stage_id", stage.id)
+        if spool.status == SpoolStatus.complete:
+            data.setdefault("reopened", True)
+            spool.completed_at = None
+        data.setdefault("rejected_from_stage_id", stage.id if stage else None)
         data.setdefault("rework_stage_id", target.id)
         ev = _log(db, spool, stage, action, user, notes, data)
         spool.current_stage = target

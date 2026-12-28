@@ -26,6 +26,7 @@ export default function ActionBar({ spool, stages, compact }: { spool: SpoolSumm
       {!finished && spool.status !== 'on_hold' && <button className={`btn-bad ${sz}`} onClick={() => setModal('reject')}>↩ Reject</button>}
       {!finished && spool.status !== 'on_hold' && <button className={`btn-warn ${sz}`} onClick={() => setModal('hold')}>‖ Hold</button>}
       {spool.status === 'on_hold' && <button className={`btn-warn ${sz}`} onClick={() => act.mutate({ action: 'release' })}>Release hold</button>}
+      {spool.status === 'complete' && !compact && can('qc', 'office') && stages && stages.length > 0 && <button className={`btn-bad ${sz}`} onClick={() => setModal('reject')}>↩ Reopen for rework</button>}
       {!compact && <button className={`btn-ghost ${sz}`} onClick={() => setModal('note')}>Note</button>}
       <ErrorNote error={act.error} />
       {modal && modal !== 'qc' && (
@@ -40,8 +41,8 @@ export default function ActionBar({ spool, stages, compact }: { spool: SpoolSumm
 function ReasonModal({ kind, stages, currentId, onClose, onSubmit }: { kind: 'reject' | 'hold' | 'note'; stages?: Stage[]; currentId?: string | null; onClose: () => void; onSubmit: (notes: string, stageId?: string | null) => void }) {
   const [notes, setNotes] = useState('')
   const idx = stages?.findIndex((s) => s.id === currentId) ?? -1
-  const [stageId, setStageId] = useState<string>(idx > 0 && stages ? stages[idx - 1].id : '')
-  const titles = { reject: 'Reject spool / send back for rework', hold: 'Put spool on hold', note: 'Add a note' }
+  const [stageId, setStageId] = useState<string>(idx > 0 && stages ? stages[idx - 1].id : idx < 0 && stages?.length ? stages[stages.length - 1].id : '')
+  const titles = { reject: idx < 0 ? 'Reopen finished spool for rework' : 'Reject spool / send back for rework', hold: 'Put spool on hold', note: 'Add a note' }
   return (
     <Modal title={titles[kind]} onClose={onClose}>
       {kind === 'reject' && stages && stages.length > 0 && (

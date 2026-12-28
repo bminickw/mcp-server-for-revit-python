@@ -109,6 +109,21 @@ def update_package(package_id: str, body: PackageUpdate, db: Session = Depends(g
     data = body.model_dump(exclude_unset=True)
     if "workflow_id" in data and data["workflow_id"]:
         _get_or_404(db, WorkflowTemplate, data["workflow_id"], "Workflow")
+    new_status = data.pop("status", None)
+    if new_status is not None:
+        # package status is derived from its spools; the office can only cancel or un-cancel
+        if new_status == PackageStatus.cancelled:
+            if any(s.status in (SpoolStatus.shipped, SpoolStatus.received, SpoolStatus.installed) for s in p.spools):
+                raise HTTPException(status_code=409, detail="Package has shipped spools and cannot be cancelled")
+            for s in p.spools:
+                wf._close_timers(db, s)
+            p.status = PackageStatus.cancelled
+        elif p.status == PackageStatus.cancelled and new_status in (PackageStatus.approved, PackageStatus.pending_approval):
+            p.status = PackageStatus.pending_approval if new_status == PackageStatus.pending_approval else PackageStatus.approved
+            if p.status == PackageStatus.approved:
+                wf._refresh_package_status(db, p)
+        elif new_status != p.status:
+            raise HTTPException(status_code=422, detail="Package status follows its spools; approve it with /approve or set it to cancelled")
     for k, v in data.items():
         setattr(p, k, v)
     # pushing a priority / due date down to spools that have none of their own
@@ -408,6 +423,8 @@ def record_inspection(spool_id: str, body: QCInspectionCreate, db: Session = Dep
                     j.inspected_by_id = user.id
                     j.inspected_at = datetime.now(timezone.utc)
             wf.apply_action(db, s, user, StageEventAction.complete, body.defects, None, data)
+    elif stage is None and s.status == SpoolStatus.complete and body.result == QCResult.fail and body.rework_stage_id:
+        wf.apply_action(db, s, user, StageEventAction.reject, body.defects, body.rework_stage_id, data)
     else:
         wf.apply_action(db, s, user, StageEventAction.note, f"QC {body.result.value}: {body.defects or ''}".strip(), None, data)
     db.commit()
@@ -478,6 +495,8 @@ def update_shipment(shipment_id: str, body: ShipmentUpdate, db: Session = Depend
         new_status = ShipmentStatus(new_status)
         if order.index(new_status) < order.index(sh.status):
             raise HTTPException(status_code=409, detail=f"Shipment is already {sh.status.value}")
+        if new_status == ShipmentStatus.received and sh.status != ShipmentStatus.shipped:
+            raise HTTPException(status_code=409, detail="Mark the shipment shipped before receiving it")
         if new_status in (ShipmentStatus.shipped, ShipmentStatus.received) and not sh.spools:
             raise HTTPException(status_code=422, detail="Add spools before shipping")
         sh.status = new_status

@@ -134,10 +134,23 @@ def ingest_revit(db: Session, payload: RevitIngestPayload, user: Optional[User] 
                 package.workflow_id = wft.id
 
         spool_results: List[IngestSpoolResult] = []
+        seen_names = set()
         for isp in ip.spools:
+            isp.name = isp.name.strip()
+            if isp.name in seen_names:
+                warnings.append(f"Spool {isp.name}: listed twice in package {ip.name}; second copy ignored")
+                continue
+            seen_names.add(isp.name)
             spool = db.scalars(
                 select(Spool).where(Spool.package_id == package.id, Spool.name == isp.name)
             ).first()
+            if spool is None:
+                elsewhere = db.scalars(
+                    select(Spool).join(Package).where(Package.project_id == project.id, Spool.name == isp.name,
+                                                      Package.id != package.id)).all()
+                for other in elsewhere:
+                    warnings.append(f"Spool {isp.name}: also exists in package {other.package.name} on this job "
+                                    f"(status {other.status.value}); it was created again here, not moved")
             sp_created = spool is None
             if spool is None:
                 spool = Spool(package_id=package.id, name=isp.name)
@@ -156,6 +169,8 @@ def ingest_revit(db: Session, payload: RevitIngestPayload, user: Optional[User] 
             spool.due_date = isp.due_date or package.due_date or spool.due_date
             if isp.priority:
                 spool.priority = _priority(isp.priority)
+                if spool.priority.value != isp.priority.lower():
+                    warnings.append(f"Spool {isp.name}: unknown priority '{isp.priority}', using {spool.priority.value}")
             if isp.attrs:
                 merged = dict(spool.attrs or {})
                 merged.update(isp.attrs)

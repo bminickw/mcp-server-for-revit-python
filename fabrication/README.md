@@ -105,7 +105,12 @@ claude.ai artifact preview is built from; it is not a deployment.
 Browser smoke test (walks every page and action as admin, shop, QC and viewer, on desktop and phone):
 start the API with a fresh demo database and the Vite dev server, then run
 `node e2e/smoke.cjs` from `fabrication/frontend`. It prints one line per step and a list of
-console errors and failed requests at the end.
+console errors and failed requests at the end. `node e2e/scenarios.cjs` covers the deeper flows
+(Revit push and re-push, reopen for rework, cancel package, shop-floor QC, field receiving).
+
+Randomized API stress test: `python tests/stress_api.py 1 400` from `fabrication/backend` runs
+400 random actions as random roles and checks the data invariants (package status derived from
+spools, station queues, dashboard counts, no 500s) after every 25 steps.
 
 
 ```bash

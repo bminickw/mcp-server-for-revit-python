@@ -24,6 +24,8 @@ export default function PackageDetail() {
         actions={<>
           {p.package_map_url && <a className="btn-ghost" href={p.package_map_url} target="_blank" rel="noreferrer">Package map</a>}
           {p.status === 'pending_approval' && can('office') && <button className="btn-ok" onClick={() => approve.mutate(p.id)} disabled={approve.isPending}>Approve for fabrication</button>}
+          {can('office') && !['shipped', 'cancelled'].includes(p.status) && <button className="btn-ghost" onClick={() => window.confirm(`Cancel package ${p.name}? Its spools leave the shop queues.`) && patch.mutate({ status: 'cancelled' })} disabled={patch.isPending}>Cancel package</button>}
+          {can('office') && p.status === 'cancelled' && <button className="btn-primary" onClick={() => patch.mutate({ status: 'approved' })} disabled={patch.isPending}>Reinstate</button>}
         </>}>
         {p.sheet_name} · <PackageStatusBadge status={p.status} /> · pushed from Revit rev {p.source_revision}{p.approved_at ? ` · approved ${fmtDateTime(p.approved_at)}` : ''}
       </PageHeader>

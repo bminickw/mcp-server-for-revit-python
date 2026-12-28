@@ -19,9 +19,9 @@ class IngestSource(BaseModel):
 
 
 class IngestProject(BaseModel):
-    job_code: str
-    job_number: Optional[str] = None
-    name: Optional[str] = None
+    job_code: str = Field(min_length=1, max_length=64)
+    job_number: Optional[str] = Field(default=None, max_length=64)
+    name: Optional[str] = Field(default=None, max_length=255)
     customer: Optional[str] = None
 
 
@@ -34,21 +34,21 @@ class IngestItem(BaseModel):
     type_name: Optional[str] = None
     description: Optional[str] = None
     size: Optional[str] = None
-    length_in: Optional[float] = None
-    cut_length_in: Optional[float] = None
+    length_in: Optional[float] = Field(default=None, ge=0)
+    cut_length_in: Optional[float] = Field(default=None, ge=0)
     material: Optional[str] = None
     specification: Optional[str] = None
     service: Optional[str] = None
     insulation: Optional[str] = None
-    weight_lb: Optional[float] = None
-    quantity: float = 1.0
+    weight_lb: Optional[float] = Field(default=None, ge=0)
+    quantity: float = Field(default=1.0, gt=0)
     is_cut_item: Optional[bool] = None
-    joint_count: Optional[int] = None
+    joint_count: Optional[int] = Field(default=None, ge=0)
     attrs: Dict[str, Any] = Field(default_factory=dict)
 
 
 class IngestSpool(BaseModel):
-    name: str
+    name: str = Field(min_length=1, max_length=128)
     description: Optional[str] = None
     service: Optional[str] = None
     system: Optional[str] = None
@@ -67,7 +67,7 @@ class IngestSpool(BaseModel):
 
 
 class IngestPackage(BaseModel):
-    name: str
+    name: str = Field(min_length=1, max_length=128)
     sheet_number: Optional[str] = None
     sheet_name: Optional[str] = None
     level: Optional[str] = None
